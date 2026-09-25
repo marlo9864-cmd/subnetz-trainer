@@ -1,0 +1,326 @@
+"""Seite „Üben“: Thema wählen, Aufgabe lösen, Hinweis, Lösungsweg in Schritt-Karten, Verlauf vor/zurück."""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+
+from config import config
+from stats import Stats
+from topics import Task, registry
+from ui.pages.base import BasePage
+from ui.task_view import TaskView
+from ui.widgets import Badge, Card, Segmented, StepCard, fade_in, label, make_button
+
+HISTORY_LIMIT = 50  # so viele Aufgaben lassen sich zurückblättern
+
+
+@dataclass
+class HistoryEntry:
+    """Eine Aufgabe im Verlauf samt Bearbeitungsstand, damit „Zurück“ alles wiederherstellen kann."""
+
+    task: Task
+    answers: dict[str, str] = field(default_factory=dict)
+    phase: str = "answering"          # answering | wrong | done
+    locked: bool = False
+    feedback: tuple[str, bool | None] | None = None
+    recorded: bool = False
+    solution_shown: bool = False
+    started: float = 0.0
+
+
+class PracticePage(BasePage):
+    prefix_changed = Signal(int)   # Präfix für den Subnetting-Spickzettel (−1 = keiner)
+    topic_changed = Signal(str)    # Thema wurde hier umgeschaltet
+
+    def __init__(self, stats: Stats) -> None:
+        super().__init__("Üben", " ")
+        self.stats = stats
+        self.task: Task | None = None
+        self._recorded = False
+        self._started = time.monotonic()
+        self._phase = "answering"
+        self._session_total = 0
+        self._session_ok = 0
+        self.history: list[HistoryEntry] = []
+        self.hist_index = -1
+        # abbrechbarer Timer für „automatisch weiter“
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setSingleShot(True)
+        self._auto_timer.timeout.connect(self.new_task)
+
+        # Kopfzeile rechts: Themen-Umschalter, Sitzung, Serie
+        self.topic_switch = Segmented([(t.key, t.short, t.icon) for t in registry.all()])
+        self.topic_switch.changed.connect(self._topic_selected)
+        self.header_row.addWidget(self.topic_switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.header_row.addSpacing(8)
+        self.session_badge = Badge("Sitzung 0 / 0", "neutral")
+        self.streak_badge = Badge("Serie 0")
+        self.header_row.addWidget(self.session_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.header_row.addWidget(self.streak_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        # Aufgabenkarte
+        self.view = TaskView()
+        self.view.submitted.connect(self.on_submit)
+        self.view.hint_requested.connect(self.view.show_hint)
+        self.position_badge = Badge("", "neutral")
+        self.position_badge.setToolTip("Position im Verlauf – mit „Zurück“ (Alt + ←) blätterst du zu früheren Aufgaben")
+        self.view.top_right.addWidget(self.position_badge)
+        self.add(self.view)
+
+        self.btn_back = make_button("Zurück", "ghost", "arrow_left")
+        self.btn_back.setToolTip("Vorige Aufgabe (Alt + ←)")
+        self.btn_back.clicked.connect(self.go_back)
+        self.btn_hint = make_button("Hinweis", "ghost", "lightbulb")
+        self.btn_hint.setToolTip("Taste H")
+        self.btn_hint.clicked.connect(self.view.show_hint)
+        self.btn_skip = make_button("Überspringen")
+        self.btn_skip.clicked.connect(self.new_task)
+        self.btn_retry = make_button("Nochmal versuchen")
+        self.btn_retry.clicked.connect(self.retry)
+        self.btn_solution = make_button("Lösung zeigen", "default", "eye")
+        self.btn_solution.clicked.connect(lambda: self.show_solution(reveal=True))
+        self.btn_check = make_button("Prüfen", "primary", "check")
+        self.btn_check.clicked.connect(self.on_submit)
+        self.btn_next = make_button("Nächste Aufgabe", "primary", "arrow_right")
+        self.btn_next.setToolTip("Alt + →")
+        self.btn_next.clicked.connect(self.new_task)
+        self.view.actions.addWidget(self.btn_back)
+        self.view.actions.addWidget(self.btn_hint)
+        self.view.actions.addStretch()
+        for b in (self.btn_retry, self.btn_solution, self.btn_skip, self.btn_check, self.btn_next):
+            self.view.actions.addWidget(b)
+
+        QShortcut(QKeySequence("Alt+Left"), self, activated=self.go_back,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Alt+Right"), self, activated=self.new_task,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+
+        # Lösungsweg
+        self.solution_card = Card()
+        self.solution_card.body.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(label("Lösungsweg", "CardTitle"))
+        head.addStretch()
+        self.summary_lbl = label("", "Mono")
+        self.summary_lbl.setProperty("state", "accent")
+        head.addWidget(self.summary_lbl)
+        self.solution_card.body.addLayout(head)
+        self.steps_box = QWidget()
+        self.steps_lay = QVBoxLayout(self.steps_box)
+        self.steps_lay.setContentsMargins(0, 0, 0, 0)
+        self.steps_lay.setSpacing(8)
+        self.solution_card.body.addWidget(self.steps_box)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.btn_expand = make_button("Alle Schritte aufklappen", "ghost")
+        self.btn_expand.clicked.connect(lambda: self._expand_all(True))
+        row.addWidget(self.btn_expand)
+        self.solution_card.body.addLayout(row)
+        self.solution_card.setVisible(False)
+        self.add(self.solution_card)
+        self.add_stretch()
+
+        self._apply_topic()
+        self.refresh_badges()
+        self.new_task(animate=False)
+
+    # ------------------------------------------------------------------ Thema
+    def _apply_topic(self) -> None:
+        topic = registry.get(config.topic)
+        self.topic_switch.set_current(topic.key)
+        self.subtitle_lbl.setText(f"{topic.title}: {topic.subtitle}")
+
+    def _topic_selected(self, key: str) -> None:
+        if key == config.topic:
+            return
+        config.topic = key
+        self._apply_topic()
+        self.topic_changed.emit(key)
+        self.new_task()
+
+    # ------------------------------------------------------------------ Verlauf
+    def _save_current(self) -> None:
+        """Bearbeitungsstand der angezeigten Aufgabe im Verlauf sichern."""
+        if self.task is None or not 0 <= self.hist_index < len(self.history):
+            return
+        entry = self.history[self.hist_index]
+        entry.answers = self.view.answers()
+        entry.phase = self._phase
+        entry.locked = self.view.locked
+        entry.recorded = self._recorded
+        entry.solution_shown = self.solution_card.isVisible()
+        entry.started = self._started
+        if self.view.feedback_lbl.isVisible():
+            state = self.view.feedback_lbl.property("state")
+            entry.feedback = (self.view.feedback_lbl.text(), True if state == "ok" else (False if state == "bad" else None))
+        else:
+            entry.feedback = None
+
+    def _show_entry(self, entry: HistoryEntry, animate: bool) -> None:
+        """Aufgabe aus dem Verlauf samt Antworten und Bewertung wiederherstellen."""
+        self._auto_timer.stop()
+        self.task = entry.task
+        self._recorded = entry.recorded
+        self._started = entry.started or time.monotonic()
+        self.view.set_task(entry.task, animate=animate and config.animations)
+        # Antworten zurückschreiben
+        if self.view.is_choice:
+            value = entry.answers.get(self.view.choice_key, "")
+            if value in self.view.choice_buttons:
+                self.view.choice_buttons[value].setChecked(True)
+        else:
+            for key, edit in self.view.fields.items():
+                edit.setText(entry.answers.get(key, ""))
+        self.solution_card.setVisible(False)
+        if entry.phase in ("wrong", "done") and entry.answers and any(entry.answers.values()):
+            self.view.evaluate(flash=False)  # Färbung wiederherstellen, ohne Aufleuchten
+        if entry.locked:
+            self.view.set_locked(True)
+        if entry.feedback:
+            self.view.show_feedback(*entry.feedback)
+        if entry.solution_shown:
+            self.show_solution()
+        self._set_phase(entry.phase)
+        self.view.focus_first()
+        self.prefix_changed.emit(entry.task.cheatsheet_prefix)
+        self.scroll.verticalScrollBar().setValue(0)
+        self._update_position()
+
+    def go_back(self) -> None:
+        """Eine Aufgabe zurück – mit allem, was dort schon eingetragen war."""
+        if self.hist_index <= 0:
+            return
+        self._save_current()
+        self.hist_index -= 1
+        self._show_entry(self.history[self.hist_index], animate=True)
+
+    def _update_position(self) -> None:
+        total = len(self.history)
+        self.btn_back.setEnabled(self.hist_index > 0)
+        self.position_badge.setVisible(total > 1)
+        self.position_badge.setText(f"Aufgabe {self.hist_index + 1} von {total}")
+        if self.hist_index < total - 1:
+            self.btn_next.setText("Weiter")
+            self.btn_skip.setText("Weiter")
+        else:
+            self.btn_next.setText("Nächste Aufgabe")
+            self.btn_skip.setText("Überspringen")
+
+    # ------------------------------------------------------------------ Ablauf
+    def _set_phase(self, phase: str) -> None:
+        self._phase = phase
+        answering = phase == "answering"
+        wrong = phase == "wrong"
+        done = phase == "done"
+        self.btn_hint.setVisible(answering or wrong)
+        self.btn_skip.setVisible(answering)
+        self.btn_check.setVisible(answering)
+        self.btn_retry.setVisible(wrong)
+        self.btn_solution.setVisible(wrong or (done and not self.solution_card.isVisible()))
+        self.btn_next.setVisible(wrong or done)
+        if wrong or done:
+            self.btn_next.setDefault(True)
+            self.btn_next.setFocus()
+        self._update_position()
+
+    def new_task(self, animate: bool = True) -> None:
+        """Weiter: zur nächsten gespeicherten Aufgabe oder eine neue erzeugen."""
+        self._auto_timer.stop()
+        self._save_current()
+        if 0 <= self.hist_index < len(self.history) - 1:
+            self.hist_index += 1
+            self._show_entry(self.history[self.hist_index], animate=animate)
+            return
+        task = registry.generate(config.topic, config.difficulty, config.kinds)
+        self.history.append(HistoryEntry(task, started=time.monotonic()))
+        if len(self.history) > HISTORY_LIMIT:
+            self.history.pop(0)
+        self.hist_index = len(self.history) - 1
+        self.task = task
+        self._recorded = False
+        self._started = time.monotonic()
+        self.view.set_task(task, animate=animate and config.animations)
+        self.solution_card.setVisible(False)
+        self._set_phase("answering")
+        self.view.focus_first()
+        self.prefix_changed.emit(task.cheatsheet_prefix)
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def on_submit(self) -> None:
+        if self.task is None or self.view.locked:
+            if self.view.locked:
+                self.new_task()
+            return
+        if not self.view.all_filled():
+            self.view.show_feedback("Bitte alle Felder ausfüllen.", None)
+            return
+        ok, _ = self.view.evaluate()
+        if not self._recorded:
+            self.stats.record_attempt(self.task.kind, ok, "uebung", self.task.difficulty, time.monotonic() - self._started)
+            self._recorded = True
+            self._session_total += 1
+            self._session_ok += int(ok)
+            self.refresh_badges()
+        if ok:
+            self.view.show_feedback("Richtig! " + registry.solve(self.task).summary, True)
+            self.view.set_locked(True)
+            self._set_phase("done")
+            if config.auto_next:
+                self._auto_timer.start(1100)
+        else:
+            # Lösung NICHT automatisch zeigen – sonst wäre „Nochmal versuchen“ nur Abschreiben
+            self.view.show_feedback("Leider nicht richtig. Versuch es nochmal oder lass dir die Lösung zeigen.", False)
+            self._set_phase("wrong")
+
+    def retry(self) -> None:
+        self._auto_timer.stop()
+        self.view.clear_wrong()
+        self._set_phase("answering")
+
+    def show_solution(self, expand_first: bool = False, reveal: bool = False) -> None:
+        if self.task is None:
+            return
+        self._auto_timer.stop()
+        solution = registry.solve(self.task)
+        if reveal and not self.view.locked:
+            self.view.reveal()
+            self.view.show_feedback("Lösung eingetragen: " + solution.summary, None)
+        self.summary_lbl.setText(solution.summary)
+        while self.steps_lay.count():
+            item = self.steps_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for i, step in enumerate(solution.steps, start=1):
+            rows = [(b.label, b.value, b.prefix, b.caption) for b in step.bits]
+            card = StepCard(i, step.title, step.text, rows, expanded=(expand_first and i == 1))
+            self.steps_lay.addWidget(card)
+        if not self.solution_card.isVisible():
+            self.solution_card.setVisible(True)
+            fade_in(self.solution_card, 260)
+        self._set_phase("done" if self.view.locked else "wrong")
+
+    def _expand_all(self, expanded: bool) -> None:
+        for i in range(self.steps_lay.count()):
+            w = self.steps_lay.itemAt(i).widget()
+            if isinstance(w, StepCard):
+                w.set_expanded(expanded)
+
+    def refresh_badges(self) -> None:
+        self.session_badge.setText(f"Sitzung {self._session_ok} / {self._session_total}")
+        streak = self.stats.current_streak()
+        self.streak_badge.setText(f"Serie {streak}")
+        self.streak_badge.set_state("ok" if streak >= 3 else "")
+
+    def on_show(self) -> None:
+        self._apply_topic()
+        # Thema, Schwierigkeit oder Typen wurden in den Einstellungen geändert -> passende neue Aufgabe
+        if (self.task is None or self.task.topic != config.topic or self.task.difficulty != config.difficulty
+                or self.task.kind not in config.kinds):
+            self.new_task(animate=False)
+        self.refresh_badges()
+        if self.isVisible():
+            self.view.focus_first()

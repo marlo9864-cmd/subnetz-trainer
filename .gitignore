@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+screens/
+*.spec.bak
+*.zip
+!web/py/logic.zip
+!web/vendor/**/*.zip
+daten/
+portable.txt
+.claude/

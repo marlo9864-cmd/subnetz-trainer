@@ -1,0 +1,531 @@
+"""Spickzettel – je Thema ein eigenes Blatt, oben umschaltbar."""
+from __future__ import annotations
+
+from PySide6.QtCore import QPoint, QTimer, Qt
+from PySide6.QtGui import QBrush, QFont
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from config import config
+from solver import block_size, int_to_ip, mask_from_prefix, usable_hosts, wildcard
+from theme import MONO_FONT, Palette, qcolor, theme
+from topics import registry
+from topics.zahlensysteme import HEX_DIGITS, to_bin
+from ui.pages.base import BasePage
+from ui.widgets import Badge, Card, IconLabel, Segmented, label
+
+
+def _card_head(card: Card, icon: str, title: str) -> None:
+    head = QHBoxLayout()
+    head.setSpacing(10)
+    head.addWidget(IconLabel(icon, 20, "accent"))
+    head.addWidget(label(title, "CardTitle"))
+    head.addStretch()
+    card.body.addLayout(head)
+
+
+def _styled_table(rows: int, columns: list[str], row_height: int = 38) -> QTableWidget:
+    table = QTableWidget(rows, len(columns))
+    table.setHorizontalHeaderLabels(columns)
+    table.verticalHeader().setVisible(False)
+    table.setAlternatingRowColors(True)
+    table.setShowGrid(False)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+    table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    table.horizontalHeader().setHighlightSections(False)
+    table.verticalHeader().setDefaultSectionSize(row_height)
+    table.setFixedHeight(row_height * rows + 44)
+    table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    return table
+
+
+def _mono_item(text: str, align_right: bool = False) -> QTableWidgetItem:
+    item = QTableWidgetItem(text)
+    font = QFont(MONO_FONT)
+    font.setPixelSize(13)
+    item.setFont(font)
+    item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignRight if align_right else Qt.AlignmentFlag.AlignLeft))
+    return item
+
+
+def _steps_card(icon: str, title: str, steps: list[tuple[str, str]]) -> tuple[Card, list[QLabel]]:
+    """Karte mit nummerierten Schritten; gibt die Textlabels zurück (für Theme-Wechsel)."""
+    card = Card()
+    _card_head(card, icon, title)
+    grid = QGridLayout()
+    grid.setHorizontalSpacing(14)
+    grid.setVerticalSpacing(10)
+    labels: list[QLabel] = []
+    for i, (head, text) in enumerate(steps):
+        num = QLabel(str(i + 1))
+        num.setObjectName("StepNumber")
+        num.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        grid.addWidget(num, i, 0, Qt.AlignmentFlag.AlignTop)
+        lbl = label("", "Muted", wrap=True)
+        lbl.setProperty("title_text", head)
+        lbl.setProperty("plain_text", text)
+        grid.addWidget(lbl, i, 1)
+        labels.append(lbl)
+    card.body.addLayout(grid)
+    return card, labels
+
+
+def _recolor_steps(labels: list[QLabel], palette: Palette) -> None:
+    for lbl in labels:
+        lbl.setText(f"<b>{lbl.property('title_text')}</b> &nbsp; "
+                    f"<span style='color:{palette.text_muted}'>{lbl.property('plain_text')}</span>")
+
+
+# ----------------------------------------------------------------------------
+# Blatt 1: IPv4-Subnetting
+# ----------------------------------------------------------------------------
+
+SUBNET_COLUMNS = ["Präfix", "Subnetzmaske", "Wildcard", "Adressen", "Nutzbare Hosts", "Subnetze in /24", "Hostbits"]
+
+
+class SubnettingSheet(QWidget):
+    def __init__(self, page: "CheatSheetPage") -> None:
+        super().__init__()
+        self.page = page
+        self.current_prefix = 24
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(20)
+
+        table_card = Card(padding=8)
+        self.table = _styled_table(33, SUBNET_COLUMNS)
+        header = self.table.horizontalHeader()
+        for col, width in enumerate((84, 176, 176)):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            self.table.setColumnWidth(col, width)
+        for col in range(3, len(SUBNET_COLUMNS)):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+        self._fill_table()
+        table_card.body.addWidget(self.table)
+        lay.addWidget(table_card)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(20)
+        grid.addWidget(self._powers_card(), 0, 0)
+        grid.addWidget(self._octet_card(), 0, 1)
+        method, self._method_labels = _steps_card("lightbulb", "Rezept in fünf Schritten", [
+            ("Präfix → Maske", "/26 = 8 + 8 + 8 + 2 Einsen → 255.255.255.<b>192</b>"),
+            ("Interessantes Oktett finden", "Das Oktett, in dem die Maske weder 255 noch 0 ist (hier das 4.)."),
+            ("Blockgröße", "256 − 192 = <b>64</b>. Netze beginnen bei 0, 64, 128, 192."),
+            ("Netzadresse", "IP-Oktett auf das größte Vielfache der Blockgröße abrunden, das nicht größer ist: 77 → <b>64</b> (64 bliebe 64)."),
+            ("Broadcast & Hosts", "Netz + 64 − 1 = <b>127</b> Broadcast; Hosts 65 – 126; 2<sup>6</sup> − 2 = 62 nutzbar."),
+        ])
+        grid.addWidget(method, 1, 0, 1, 2)
+        lay.addLayout(grid)
+        lay.addStretch()
+
+        theme.changed.connect(self._recolor)
+        self._recolor(theme.palette)
+
+    def _fill_table(self) -> None:
+        for prefix in range(33):
+            values = [
+                f"/{prefix}",
+                int_to_ip(mask_from_prefix(prefix)),
+                int_to_ip(wildcard(prefix)),
+                f"{block_size(prefix):,}".replace(",", "."),
+                f"{usable_hosts(prefix):,}".replace(",", "."),
+                (str(2 ** (prefix - 24)) if prefix >= 24 else "–"),
+                str(32 - prefix),
+            ]
+            for col, text in enumerate(values):
+                self.table.setItem(prefix, col, _mono_item(text, align_right=col >= 3))
+
+    def _recolor(self, palette: Palette) -> None:
+        accent = qcolor(palette.accent)
+        soft = qcolor(palette.accent_soft)
+        base_text = qcolor(palette.text)
+        muted = qcolor(palette.text_muted)
+        for row in range(33):
+            is_current = row == self.current_prefix
+            for col in range(len(SUBNET_COLUMNS)):
+                item = self.table.item(row, col)
+                if item is None:
+                    continue
+                font = item.font()
+                font.setBold(is_current)
+                item.setFont(font)
+                if is_current:
+                    item.setBackground(QBrush(soft))
+                    item.setForeground(QBrush(accent))
+                else:
+                    item.setBackground(QBrush(Qt.BrushStyle.NoBrush))
+                    item.setForeground(QBrush(base_text if col in (0, 1) else muted))
+        _recolor_steps(self._method_labels, palette)
+
+    def set_current_prefix(self, prefix: int) -> None:
+        self.current_prefix = prefix if 0 <= prefix <= 32 else -1
+        self._recolor(theme.palette)
+
+    def scroll_to_current(self) -> None:
+        if self.current_prefix < 0:
+            self.page.scroll.verticalScrollBar().setValue(0)
+            return
+        row_y = self.table.rowViewportPosition(self.current_prefix) + self.table.horizontalHeader().height()
+        pos = self.table.mapTo(self.page.scroll.widget(), QPoint(0, row_y))
+        bar = self.page.scroll.verticalScrollBar()
+        bar.setValue(max(0, pos.y() - self.page.scroll.viewport().height() // 2))
+
+    def _powers_card(self) -> Card:
+        card = Card()
+        _card_head(card, "statistik", "Zweierpotenzen")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(8)
+        for i in range(0, 17):
+            r, c = i % 9, (i // 9) * 2
+            grid.addWidget(label(f"2<sup>{i}</sup>", "Muted"), r, c)
+            v = label(f"{2 ** i:,}".replace(",", "."), "Mono")
+            v.setAlignment(Qt.AlignmentFlag.AlignRight)
+            grid.addWidget(v, r, c + 1)
+        card.body.addLayout(grid)
+        card.body.addWidget(label("Hostbits h → 2<sup>h</sup> Adressen, davon 2<sup>h</sup> − 2 nutzbar. "
+                                  "Ausnahmen: /31 → 2 Hosts (RFC 3021, Punkt-zu-Punkt), /32 → genau 1 Host.", "Faint", wrap=True))
+        return card
+
+    def _octet_card(self) -> Card:
+        card = Card()
+        _card_head(card, "target", "Oktett-Werte & Maskenzahlen")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        grid.addWidget(label("Bit-Stelle", "Faint"), 0, 0)
+        for i, v in enumerate((128, 64, 32, 16, 8, 4, 2, 1)):
+            lbl = label(str(v), "Mono")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            grid.addWidget(lbl, 0, i + 1)
+        grid.addWidget(label("Einsen", "Faint"), 1, 0)
+        grid.addWidget(label("Maskenwert", "Faint"), 2, 0)
+        grid.addWidget(label("Blockgröße", "Faint"), 3, 0)
+        for ones in range(1, 9):
+            mask_val = (0xFF << (8 - ones)) & 0xFF
+            for r, text in ((1, str(ones)), (2, str(mask_val)), (3, str(256 - mask_val))):
+                lbl = label(text, "Mono")
+                lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                grid.addWidget(lbl, r, ones)
+        card.body.addLayout(grid)
+        card.body.addWidget(label("Blockgröße = 256 − Maskenwert: Die Netzadressen im interessanten Oktett sind Vielfache davon.", "Faint", wrap=True))
+        return card
+
+
+# ----------------------------------------------------------------------------
+# Blatt 2: Zahlensysteme
+# ----------------------------------------------------------------------------
+
+class NumberSystemsSheet(QWidget):
+    def __init__(self, page: "CheatSheetPage") -> None:
+        super().__init__()
+        self.page = page
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(20)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(20)
+        grid.addWidget(self._hex_table_card(), 0, 0, 2, 1, Qt.AlignmentFlag.AlignTop)
+        grid.addWidget(self._place_values_card(), 0, 1)
+        grid.addWidget(self._notation_card(), 1, 1, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(grid)
+
+        method, self._method_labels = _steps_card("lightbulb", "Rezepte zum Umrechnen", [
+            ("Dezimal → Binär", "Größte Zweierpotenz abziehen, die passt (1), sonst 0: 182 = 128 + 32 + 16 + 4 + 2 → <b>1011 0110</b>. "
+                                "Oder fortlaufend durch 2 teilen und die Reste von unten nach oben lesen."),
+            ("Binär → Dezimal", "Stellenwerte 128 64 32 16 8 4 2 1 unter die Bits schreiben, nur die Einsen addieren: 1011 0110 → 128 + 32 + 16 + 4 + 2 = <b>182</b>."),
+            ("Dezimal → Hex", "Fortlaufend durch 16 teilen: 182 ÷ 16 = 11 Rest 6, 11 ÷ 16 = 0 Rest 11 → Reste von unten: 11 = B, 6 → <b>B6</b>."),
+            ("Hex → Dezimal", "Jede Ziffer mal Stellenwert (1, 16, 256, 4096): B6 = 11 × 16 + 6 × 1 = <b>182</b>."),
+            ("Binär ↔ Hex", "Von rechts in Vierergruppen teilen, jede Gruppe ist genau eine Hex-Ziffer: 1011 | 0110 → B | 6. "
+                            "Rückwärts jede Ziffer in 4 Bit schreiben. IPv4: jedes Oktett = 8 Bit = 2 Hex-Ziffern."),
+        ])
+        lay.addWidget(method)
+        lay.addStretch()
+
+        theme.changed.connect(self._recolor)
+        self._recolor(theme.palette)
+
+    def _hex_table_card(self) -> Card:
+        card = Card(padding=8)
+        self.table = _styled_table(16, ["Dezimal", "Binär (4 Bit)", "Hex"], row_height=34)
+        header = self.table.horizontalHeader()
+        for col in range(3):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+        for n in range(16):
+            self.table.setItem(n, 0, _mono_item(str(n)))
+            self.table.setItem(n, 1, _mono_item(to_bin(n).zfill(4)))
+            self.table.setItem(n, 2, _mono_item(HEX_DIGITS[n]))
+        card.body.addWidget(self.table)
+        return card
+
+    def _place_values_card(self) -> Card:
+        card = Card()
+        _card_head(card, "statistik", "Stellenwerte")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(8)
+        grid.addWidget(label("Zweierpotenzen (Binär)", "SectionLabel"), 0, 0, 1, 4)
+        for i in range(16):
+            r, c = 1 + i % 8, (i // 8) * 2
+            grid.addWidget(label(f"2<sup>{i}</sup>", "Muted"), r, c)
+            v = label(f"{2 ** i:,}".replace(",", "."), "Mono")
+            v.setAlignment(Qt.AlignmentFlag.AlignRight)
+            grid.addWidget(v, r, c + 1)
+        grid.addWidget(label("Sechzehnerpotenzen (Hex)", "SectionLabel"), 9, 0, 1, 4)
+        for i in range(5):
+            grid.addWidget(label(f"16<sup>{i}</sup>", "Muted"), 10 + i, 0)
+            v = label(f"{16 ** i:,}".replace(",", "."), "Mono")
+            v.setAlignment(Qt.AlignmentFlag.AlignRight)
+            grid.addWidget(v, 10 + i, 1)
+        card.body.addLayout(grid)
+        card.body.addWidget(label("8 Bit = 1 Byte = 2 Hex-Ziffern = Werte 0 bis 255. 16 Bit = 4 Hex-Ziffern = 0 bis 65.535.", "Faint", wrap=True))
+        return card
+
+    def _notation_card(self) -> Card:
+        card = Card()
+        _card_head(card, "keyboard", "Schreibweisen")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(8)
+        rows = [
+            ("Binär", "1011 0110", "0b10110110 · 10110110<sub>2</sub>"),
+            ("Dezimal", "182", "182<sub>10</sub> (Alltag, ohne Zusatz)"),
+            ("Hexadezimal", "B6", "0xB6 · B6h · B6<sub>16</sub> · Groß-/Kleinschreibung egal"),
+            ("IPv4", "192.168.1.10", "4 Oktette · je 8 Bit · binär 11000000.10101000.00000001.00001010"),
+        ]
+        for r, (name, value, alt) in enumerate(rows):
+            grid.addWidget(label(name, "Faint"), r, 0)
+            grid.addWidget(label(value, "Mono"), r, 1)
+            grid.addWidget(label(alt, "Muted", wrap=True), r, 2)
+        grid.setColumnStretch(2, 1)
+        card.body.addLayout(grid)
+        card.body.addWidget(label("Beim Antworten sind 0b…, 0x…, …h, Groß-/Kleinschreibung, Leerzeichen zwischen Vierergruppen "
+                                  "und Tausenderpunkte erlaubt. Die tiefgestellte Basis (₂, ₁₀, ₁₆) nicht mit eintippen.", "Faint", wrap=True))
+        return card
+
+    def _recolor(self, palette: Palette) -> None:
+        base_text = qcolor(palette.text)
+        muted = qcolor(palette.text_muted)
+        for row in range(16):
+            for col in range(3):
+                item = self.table.item(row, col)
+                if item is not None:
+                    item.setForeground(QBrush(base_text if col != 1 else muted))
+        _recolor_steps(self._method_labels, palette)
+
+
+# ----------------------------------------------------------------------------
+# Blatt 3: IPv6-Grundlagen
+# ----------------------------------------------------------------------------
+
+class IPv6Sheet(QWidget):
+    def __init__(self, page: "CheatSheetPage") -> None:
+        super().__init__()
+        self.page = page
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(20)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(20)
+        grid.addWidget(self._structure_card(), 0, 0, 1, 2)   # volle Breite: das Adressbeispiel bleibt einzeilig
+        grid.addWidget(self._rules_card(), 1, 0)
+        grid.addWidget(self._prefix_card(), 1, 1)
+        grid.addWidget(self._types_card(), 2, 0, 1, 2)
+        grid.addWidget(self._compare_card(), 3, 0, 1, 2)
+        lay.addLayout(grid)
+
+        method, self._method_labels = _steps_card("lightbulb", "Rezepte", [
+            ("Kürzen", "Führende Nullen jeder Gruppe streichen → längste Folge aus mindestens zwei Nullgruppen wird „::“ "
+                       "(bei Gleichstand die erste) → einzelne Nullgruppe bleibt „0“. Beispiel: 2001:0db8:0000:0000:0000:ff00:0042:8329 → <b>2001:db8::ff00:42:8329</b>."),
+            ("Ausschreiben", "Vorhandene Gruppen zählen, „::“ durch die fehlenden 0000-Gruppen ersetzen, jede Gruppe auf vier Ziffern auffüllen."),
+            ("Netzpräfix", "/64 = vier Gruppen bleiben, Rest 0. /48 = drei Gruppen. /56 = drei Gruppen + die ersten zwei Hex-Ziffern der vierten. "
+                           "Ergebnis kürzen und /Länge anhängen: 2001:db8:abcd:1234::/64."),
+            ("Subnetze aus /48", "Die vierte Gruppe ist die Subnetz-ID (16 Bit = 65.536 Subnetze). Nummer in Hex eintragen: "
+                                 "Subnetz 17 → 2001:db8:1:<b>11</b>::/64."),
+            ("EUI-64", "MAC halbieren, ff:fe einfügen, im ersten Byte das Bit mit Wert 2 kippen: 00:1a:2b:3c:4d:5e → "
+                       "<b>021a:2bff:fe3c:4d5e</b> → Link-Local fe80::21a:2bff:fe3c:4d5e."),
+        ])
+        lay.addWidget(method)
+        lay.addStretch()
+
+        theme.changed.connect(self._recolor)
+        self._recolor(theme.palette)
+
+    def _structure_card(self) -> Card:
+        card = Card()
+        _card_head(card, "globe", "Aufbau einer IPv6-Adresse")
+        card.body.addWidget(label("128 Bit = 8 Gruppen × 16 Bit, jede Gruppe 4 Hex-Ziffern, getrennt durch Doppelpunkte.", "Muted", wrap=True))
+        card.body.addWidget(label("2001:0db8:abcd:0012:0000:0000:0000:0001", "Mono"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(6)
+        rows = [("Bit 1–48", "Globales Routing-Präfix", "vom Provider, z. B. 2001:db8:abcd"),
+                ("Bit 49–64", "Subnetz-ID", "16 Bit = 65.536 Subnetze pro /48, hier 0012"),
+                ("Bit 65–128", "Interface-ID", "64 Bit für das Gerät, hier ::1")]
+        for r, (bits, name, desc) in enumerate(rows):
+            grid.addWidget(label(bits, "Mono"), r, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(label(f"<b>{name}</b> – {desc}", "Muted", wrap=True), r, 1)
+        grid.setColumnStretch(1, 1)
+        card.body.addLayout(grid)
+        card.body.addWidget(label("Standard-Subnetz ist /64: erste Hälfte Netz, zweite Hälfte Gerät. Keine Broadcast-Adresse; nur die Interface-ID 0 ist als Subnet-Router-Anycast reserviert.", "Faint", wrap=True))
+        return card
+
+    def _rules_card(self) -> Card:
+        card = Card()
+        _card_head(card, "keyboard", "Kürzungsregeln (RFC 5952)")
+        rules = [
+            "Führende Nullen in jeder Gruppe weglassen: 0db8 → db8, 0000 → 0.",
+            "Die längste Folge aus mindestens zwei Nullgruppen durch „::“ ersetzen – nur einmal pro Adresse.",
+            "Bei zwei gleich langen Folgen wird die erste gekürzt.",
+            "Eine einzelne Nullgruppe bleibt „0“ (kein „::“).",
+            "Kleinbuchstaben für a–f.",
+        ]
+        for r in rules:
+            card.body.addWidget(label("•  " + r, "Muted", wrap=True))
+        card.body.addWidget(label("Beispiel: 2001:0db8:0000:0000:0001:0000:0000:0005 → 2001:db8::1:0:0:5 (Gleichstand → erste Folge).", "Faint", wrap=True))
+        return card
+
+    def _types_card(self) -> Card:
+        card = Card(padding=8)
+        rows = [
+            ("2000::/3", "Global Unicast", "erste Gruppe 2000–3fff · weltweit routbar (öffentlich)"),
+            ("fe80::/10", "Link-Local", "fe80–febf · nur im eigenen Netzsegment, auf jeder Schnittstelle automatisch"),
+            ("fc00::/7", "Unique Local (ULA)", "praktisch fd00::/8 · privat, nicht im Internet routbar"),
+            ("ff00::/8", "Multicast", "ff02::1 alle Knoten · ff02::2 alle Router · ff02::1:ff…/104 Solicited-Node"),
+            ("::1/128", "Loopback", "der eigene Rechner (wie 127.0.0.1)"),
+            ("::/128", "Unspezifiziert", "„noch keine Adresse“, z. B. beim Start"),
+            ("2001:db8::/32", "Dokumentation", "nur für Beispiele und Übungen"),
+            ("::ffff:0:0/96", "IPv4-mapped", "IPv4-Adressen in IPv6-Schreibweise, z. B. ::ffff:192.0.2.1"),
+        ]
+        self.types_table = _styled_table(len(rows), ["Präfix", "Typ", "Bedeutung"], row_height=36)
+        header = self.types_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.types_table.setColumnWidth(0, 150)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.types_table.setColumnWidth(1, 180)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        for r, (pre, name, desc) in enumerate(rows):
+            self.types_table.setItem(r, 0, _mono_item(pre))
+            for col, text in ((1, name), (2, desc)):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                self.types_table.setItem(r, col, item)
+        card.body.addWidget(self.types_table)
+        return card
+
+    def _prefix_card(self) -> Card:
+        card = Card()
+        _card_head(card, "target", "Typische Präfixlängen")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(6)
+        rows = [("/32", "Provider-Zuteilung", "65.536 × /48"), ("/48", "Standort / Firma", "65.536 × /64"),
+                ("/56", "Privatkunde (typisch)", "256 × /64"), ("/60", "kleiner Anschluss", "16 × /64"),
+                ("/64", "ein Subnetz (LAN/VLAN)", "2<sup>64</sup> Interface-IDs"), ("/128", "einzelner Host", "z. B. ::1")]
+        for r, (pre, who, sub) in enumerate(rows):
+            grid.addWidget(label(pre, "Mono"), r, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(label(who, "Muted", wrap=True), r, 1)
+            grid.addWidget(label(sub, "Faint", wrap=True), r, 2)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
+        card.body.addLayout(grid)
+        card.body.addWidget(label("Anzahl Subnetze = 2^(neue Länge − alte Länge). In IPv6 wird nichts abgezogen.", "Faint", wrap=True))
+        return card
+
+    def _compare_card(self) -> Card:
+        card = Card()
+        _card_head(card, "statistik", "IPv4 ↔ IPv6")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(6)
+        rows = [("Länge", "32 Bit", "128 Bit"), ("Schreibweise", "dezimal, 4 Oktette", "hex, 8 Gruppen"),
+                ("Netzgröße", "Subnetzmaske", "nur Präfixlänge /n"), ("Broadcast", "ja", "nein – Multicast ff02::1"),
+                ("Adressauflösung", "ARP", "NDP (Neighbor Discovery)"), ("Konfiguration", "DHCP / manuell", "SLAAC, DHCPv6, manuell"),
+                ("privat", "10/8, 172.16/12, 192.168/16", "fd00::/8 (ULA)"), ("Loopback", "127.0.0.1", "::1")]
+        grid.addWidget(label("", "Faint"), 0, 0)
+        grid.addWidget(label("IPv4", "SectionLabel"), 0, 1)
+        grid.addWidget(label("IPv6", "SectionLabel"), 0, 2)
+        for r, (what, v4, v6) in enumerate(rows, start=1):
+            grid.addWidget(label(what, "Faint"), r, 0)
+            for col, text in ((1, v4), (2, v6)):
+                cell = label(text, "Mono", wrap=True)  # darf bei schmalem Fenster umbrechen
+                cell.setTextFormat(Qt.TextFormat.PlainText)
+                grid.addWidget(cell, r, col)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
+        card.body.addLayout(grid)
+        return card
+
+    def _recolor(self, palette: Palette) -> None:
+        base_text = qcolor(palette.text)
+        muted = qcolor(palette.text_muted)
+        for row in range(self.types_table.rowCount()):
+            for col in range(3):
+                item = self.types_table.item(row, col)
+                if item is not None:
+                    item.setForeground(QBrush(base_text if col < 2 else muted))
+        _recolor_steps(self._method_labels, palette)
+
+
+# ----------------------------------------------------------------------------
+# Seite
+# ----------------------------------------------------------------------------
+
+class CheatSheetPage(BasePage):
+    def __init__(self) -> None:
+        super().__init__("Spickzettel", "Alles Wichtige auf einen Blick – pro Thema ein Blatt.")
+
+        self.topic_switch = Segmented([(t.key, t.short, t.icon) for t in registry.all()])
+        self.topic_switch.changed.connect(self.set_topic)
+        self.header_row.addWidget(self.topic_switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.header_row.addSpacing(8)
+        self.current_badge = Badge("Aktuell: /24")
+        self.header_row.addWidget(self.current_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.stack = QStackedWidget()
+        self.sheets: dict[str, QWidget] = {}
+        self.subnetting = SubnettingSheet(self)
+        self.numbers = NumberSystemsSheet(self)
+        self.ipv6 = IPv6Sheet(self)
+        for key, sheet in (("subnetting", self.subnetting), ("zahlensysteme", self.numbers), ("ipv6", self.ipv6)):
+            self.sheets[key] = sheet
+            self.stack.addWidget(sheet)
+        self.add(self.stack)
+        self.add_stretch()
+        self.set_topic(config.topic, remember=False)
+
+    def set_topic(self, key: str, remember: bool = True) -> None:
+        sheet = self.sheets.get(key) or self.subnetting
+        self.stack.setCurrentWidget(sheet)
+        self.topic_switch.set_current(key if key in self.sheets else "subnetting")
+        self.current_badge.setVisible(sheet is self.subnetting)
+        if remember and key != config.topic and key in self.sheets:
+            config.topic = key
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def set_current_prefix(self, prefix: int) -> None:
+        self.subnetting.set_current_prefix(prefix)
+        p = self.subnetting.current_prefix
+        self.current_badge.setText(f"Aktuell: /{p}" if p >= 0 else "Aktuell: –")
+
+    def on_show(self) -> None:
+        self.set_topic(config.topic, remember=False)
+        if self.stack.currentWidget() is self.subnetting:
+            QTimer.singleShot(0, self.subnetting.scroll_to_current)
