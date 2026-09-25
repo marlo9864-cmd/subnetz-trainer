@@ -388,6 +388,9 @@ table.sheet td.ui { font-family: var(--ui); font-size: 13px; white-space: normal
   .page-head h1 { font-size: 24px; }
   .page-head .controls { justify-content: flex-start; }
   .tabbar { display: flex; }
+  .card-head { flex-wrap: wrap; }
+  .card-head .card-title.grow { flex-basis: calc(100% - 36px); }
+  .tile .val .topic-line { font-size: 18px; white-space: nowrap; }
   .grid-2 { grid-template-columns: 1fr; }
   .card .tiles { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
   .task { padding: 18px 16px; }
