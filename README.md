@@ -61,8 +61,9 @@ die Python-Fachlogik (taskmodel, generator, solver, topics) wird **unverändert*
 Aufgaben, Hinweise und Lösungswege sind also exakt dieselben wie in der Desktop-App. Es gibt keinen Server:
 alle Daten bleiben auf dem Gerät.
 
-**Adresse:** `https://<GitHub-Name>.github.io/<Repository-Name>/` – GitHub Pages veröffentlicht den
-Ordner `web/` automatisch bei jedem Push auf `main` (Workflow `.github/workflows/pages.yml`).
+**Adresse:** https://marlo9864-cmd.github.io/subnetz-trainer/ – GitHub Pages veröffentlicht den
+Ordner `web/` automatisch bei jedem Push auf `main` (Workflow `.github/workflows/pages.yml`,
+Repository https://github.com/marlo9864-cmd/subnetz-trainer).
 
 **Auf dem iPhone installieren (ohne App Store):**
 
