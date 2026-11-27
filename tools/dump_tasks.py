@@ -4,6 +4,8 @@ Beispiele:
   python tools/dump_tasks.py --topic subnetting --kind netz --difficulty mittel --count 10 --seed 1
   python tools/dump_tasks.py --topic zahlensysteme --all --count 2
   python tools/dump_tasks.py --all            (alle Themen, alle Typen)
+  python tools/dump_tasks.py --topic ipv6 --all --count 2 --variant alle   (jede Unterkategorie einzeln)
+  python tools/dump_tasks.py --kind netz --variant okt3 --difficulty leicht
 """
 from __future__ import annotations
 
@@ -31,14 +33,19 @@ def plain(text: str) -> str:
     return html.unescape(text)
 
 
-def dump(topic_key: str, kind: str, difficulty: str, count: int, seed: int) -> None:
+def dump(topic_key: str, kind: str, difficulty: str, count: int, seed: int, variant: str = "") -> None:
     topic = registry.get(topic_key)
     rng = random.Random(seed)
     for n in range(1, count + 1):
-        task = topic.make(kind, difficulty, rng)
+        # wie registry.generate: Unterkategorie nur an Typen übergeben, die welche haben
+        task = topic.make(kind, difficulty, rng, variant) if variant else topic.make(kind, difficulty, rng)
         sol = topic.solve(task)
         print("=" * 78)
-        print(f"[{topic.key} / {kind} / {difficulty} / Nr. {n}]  {task.title}")
+        where = f"{topic.key} / {kind}" + (f" · {variant}" if variant else "") + f" / {difficulty} / Nr. {n}"
+        print(f"[{where}]  {task.title}")
+        if task.variant:
+            gewaehlt = "gewählt" if variant else "eingeordnet"
+            print(f"Unterkat.: {topic.variant_title(kind, task.variant) or task.variant} ({gewaehlt})")
         print(f"Frage:    {task.question}")
         print(f"Anzeige:  {task.display}")
         for key, value in task.given:
@@ -67,6 +74,7 @@ def main() -> None:
     ap.add_argument("--count", type=int, default=5, help="Aufgaben pro Kombination")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--all", action="store_true", help="alle Typen")
+    ap.add_argument("--variant", help='Unterkategorie (Schlüssel, z. B. okt3) oder "alle" für jede Unterkategorie einzeln')
     args = ap.parse_args()
 
     if args.kind:
@@ -79,8 +87,20 @@ def main() -> None:
         pairs = [(t.key, k) for t in topics for k in t.kinds]
     diffs = [args.difficulty] if args.difficulty else list(DIFFICULTIES)
     for topic_key, kind in pairs:
-        for diff in diffs:
-            dump(topic_key, kind, diff, args.count, args.seed)
+        known = list(registry.get(topic_key).kind_variants(kind))
+        variants = [""]
+        if args.variant:
+            if args.variant.lower() in ("all", "alle"):
+                variants = known or [""]
+            elif args.variant in known:
+                variants = [args.variant]
+            elif args.kind:
+                ap.error(f"Unbekannte Unterkategorie {args.variant!r} für {kind}. Bekannt: {', '.join(known) or 'keine'}")
+            else:
+                continue  # dieser Typ hat die Unterkategorie nicht
+        for variant in variants:
+            for diff in diffs:
+                dump(topic_key, kind, diff, args.count, args.seed, variant)
 
 
 if __name__ == "__main__":

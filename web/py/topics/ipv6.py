@@ -1109,7 +1109,8 @@ class IPv6Topic(Topic):
         result = mac_text(mac)
         steps = [
             Step("Interface-ID ausschreiben",
-                 f"{mono(task.display)} → {mono(':'.join(f'{g:04x}' for g in groups))} = acht Bytes "
+                 (f"{mono(task.display)} → " if task.display != ":".join(f"{g:04x}" for g in groups) else "")
+                 + f"{mono(':'.join(f'{g:04x}' for g in groups))} = acht Bytes "
                  f"{mono(' '.join(f'{b:02x}' for b in octets))}."),
             Step("ff:fe streichen",
                  f"Die Bytes 4 und 5 sind das eingefügte {mono('ff fe')} – weg damit: "

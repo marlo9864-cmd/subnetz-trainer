@@ -2,21 +2,25 @@
 
 Eine Desktop-Lern-App (Python 3 + PySide6/Qt) für Netzwerktechnik-Grundlagen, aufgebaut in **Themen**:
 
-| Thema | Aufgabentypen |
-|-------|---------------|
-| **IPv4-Subnetting** | Netzadresse, Broadcast, Host-Bereich, Hostanzahl, Subnetzmaske ↔ Präfix, „Gleiches Subnetz?“, Präfix für Hostanzahl, Subnetze bilden |
-| **Zahlensysteme** | Dezimal ↔ Binär, Dezimal ↔ Hex, Binär ↔ Hex, IPv4 ↔ Binär |
-| **IPv6-Grundlagen** | Adresse kürzen und ausschreiben, Netzpräfix, Interface-ID, Adresstyp, Subnetz aus /48, Anzahl Subnetze, EUI-64 |
+| Thema | Aufgabentypen | Unterkategorien (unter „Aufgaben wählen“ einzeln wählbar) |
+|-------|---------------|------------------------------------------------------------|
+| **IPv4-Subnetting** | Netzadresse, Broadcast, Host-Bereich, Hostanzahl, Subnetzmaske ↔ Präfix, „Gleiches Subnetz?“, Präfix für Hostanzahl, Subnetze bilden · ab „Schwer“: **VLSM**, **Netze zusammenfassen** (Sammelroute), **Adressart** (Netz/Broadcast/Host) | Oktettgrenze (/8, /16, /24), 2. Oktett (/9–/15), 3. Oktett (/17–/23), 4. Oktett (/25–/30) für alle Typen mit IP + Präfix; Subnetze bilden nach Anzahl Subnetze oder nach Hosts pro Subnetz |
+| **Zahlensysteme** | Dezimal ↔ Binär, Dezimal ↔ Hex, Binär ↔ Hex, IPv4 ↔ Binär · ab „Schwer“: **Dezimal ↔ Oktal**, **Binär ↔ Oktal** | – |
+| **IPv6-Grundlagen** | Adresse kürzen und ausschreiben, Netzpräfix, Interface-ID, Adresstyp (inkl. Site-Local, veraltet), Subnetz bilden, Anzahl Subnetze, EUI-64 · ab „Schwer“: **Solicited-Node-Adresse**, **Multicast-Scope**, **erste und letzte Adresse**, **„Liegt im Präfix?“** | Kürzen: eine Nullfolge / nur einzelne Nullgruppen / mehrere Folgen · Präfix: Gruppen-, Nibble-, Bitgrenze · Adresstyp: Schwerpunkt je Typ (mit Verwechslungskandidaten) · Subnetz: /48 → /64, /56 → /64, /48 → /56, /48 → /52 · EUI-64: Interface-ID, Link-Local-Adresse, SLAAC mit /64-Präfix, rückwärts MAC aus Interface-ID |
 
 Das Thema wird oben auf der Übungsseite, im Prüfungsmodus und in den Einstellungen umgeschaltet.
-Je Thema lassen sich die Aufgabentypen einzeln an- und abwählen. Weitere Themen sind vorgesehen
+Je Thema lassen sich Aufgabentypen und Unterkategorien einzeln an- und abwählen – direkt auf der Übungsseite
+(„Aufgaben wählen“) oder unter Einstellungen. Weitere Themen sind vorgesehen
 (siehe [Ein neues Thema hinzufügen](#ein-neues-thema-hinzufügen)).
 
-- **Üben** – Aufgaben mit Hinweis (Taste **H**), aufklappbarem Lösungsweg in 5 Schritt-Karten und Verlauf („Zurück“ holt die vorige Aufgabe samt Antworten zurück)
+- **Üben** – Aufgaben mit Hinweis (Taste **H**), aufklappbarem Lösungsweg in 5 Schritt-Karten und Verlauf („Zurück“ holt die vorige Aufgabe samt Antworten zurück).
+  Nach einer falschen Antwort bleibt alles bearbeitbar: rot markierte Felder korrigieren, **„Erneut prüfen“** (Enter); die Statistik zählt nur den ersten Versuch.
+  **„Aufgaben wählen“** (Typen und Unterkategorien, im Web auf dem iPhone als Bottom-Sheet) und **„Nur diesen Typ üben“** mit Fokus-Chip (✕ stellt die vorige Auswahl wieder her)
 - **Prüfungsmodus** – feste Aufgabenanzahl, optionales Zeitlimit, animierter Fortschritt, keine Rückmeldung pro Frage, Auswertung am Ende
 - **Spickzettel** – pro Thema ein Blatt: CIDR-Tabelle, Zweierpotenzen, Rezepte; Hex-Tabelle und Stellenwerte; IPv6-Aufbau, Kürzungsregeln, Adresstypen, Präfixlängen
-- **Statistik** – Kennzahlen (auch je Thema), Trefferquote pro Aufgabentyp (Balken) und Verlauf (Linie) mit QtCharts
-- **Einstellungen** – Dark/Light, Thema, Schwierigkeit, Aufgabentypen je Thema, Prüfungsumfang, Animationen
+- **Statistik** – Kennzahlen (auch je Thema), Trefferquote pro Aufgabentyp (Balken) und Verlauf (Linie) mit QtCharts,
+  Trefferquote je Unterkategorie und **Schwachstellen** (letzte 20 Versuche je Typ/Unterkategorie, ab 5 Versuchen) mit „Üben“ und **„Schwächen üben“**
+- **Einstellungen** – Dark/Light, Thema, Schwierigkeit, Aufgabentypen und Unterkategorien je Thema, Prüfungsumfang, Animationen
 
 Die Rechenlogik ist bewusst Schritt für Schritt nachvollziehbar programmiert (Binärdarstellung,
 UND-Verknüpfung, Zweierpotenzen, Division mit Rest). Die Standardbibliothek (`ipaddress`, `int()`, `format()`)
@@ -33,8 +37,8 @@ starten. Fertige Pakete erzeugt `python tools/make_release.py` (oder `build_exe.
 
 | Paket | Inhalt | Für wen |
 |-------|--------|---------|
-| `SubnetzTrainer-1.0.0-Windows.zip` | .exe, ANLEITUNG.txt, Schriftlizenzen | Lernende, jeder Windows-PC (10/11, 64 Bit) |
-| `SubnetzTrainer-1.0.0-Quellcode.zip` | kompletter Quellcode, Start-Skripte, Tests | Weiterentwicklung auf einem anderen PC |
+| `SubnetzTrainer-1.1.0-Windows.zip` | .exe, ANLEITUNG.txt, Schriftlizenzen | Lernende, jeder Windows-PC (10/11, 64 Bit) |
+| `SubnetzTrainer-1.1.0-Quellcode.zip` | kompletter Quellcode, Start-Skripte, Tests | Weiterentwicklung auf einem anderen PC |
 
 Beim ersten Start meldet Windows SmartScreen eventuell „Der Computer wurde geschützt“ (unsignierte .exe):
 „Weitere Informationen → Trotzdem ausführen“.
@@ -97,17 +101,18 @@ python tools/build_web.py --serve
 ```
 
 öffnet einen Testserver unter `http://localhost:8765/` (mit `?nosw` in der Adresse ohne Offline-Cache,
-praktisch beim Entwickeln). `python tests/test_bridge.py` prüft die Brücke `web/py/bridge.py`
+praktisch beim Entwickeln; ein früher registrierter Service Worker wird dabei abgemeldet und ist ab dem
+nächsten Neuladen weg). `python tests/test_bridge.py` prüft die Brücke `web/py/bridge.py`
 (JSON hin und zurück für alle Aufgabentypen aller Themen, Antwortprüfung).
 
 **Aufbau von `web/`:** `index.html`, `css/app.css` (Design-Token aus DESIGN.md), `js/` (ES-Module ohne
 Build-Toolchain: `app.js` Einstieg, `worker.js` Pyodide-Worker, `bridge.js` Aufrufe, `taskview.js`
-Aufgabenkarte, `pages/` fünf Seiten, `charts.js` SVG-Diagramme, `store.js` Speicher), `py/` (kopierte
+Aufgabenkarte, `kindpicker.js` Aufgabenauswahl mit Unterkategorien und Bottom-Sheet, `pages/` fünf Seiten, `charts.js` SVG-Diagramme, `store.js` Speicher), `py/` (kopierte
 Logik + `bridge.py` + `logic.zip`), `vendor/pyodide/` (Pyodide-Laufzeit, lokal – keine CDN-Abhängigkeit),
 `fonts/`, `icons/`, `manifest.webmanifest`, `sw.js` + `precache-manifest.js` (Offline-Cache).
 
 **GitHub einrichten (einmalig):** Repository anlegen, Remote setzen, pushen. Dann unter *Settings → Pages*
-als Source **„GitHub Actions“** wählen. Ein Tag `v1.0.0` (`git tag v1.0.0 && git push origin v1.0.0`) baut
+als Source **„GitHub Actions“** wählen. Ein Tag `v1.1.0` (`git tag v1.1.0 && git push origin v1.1.0`) baut
 über `.github/workflows/release.yml` die Windows-.exe auf einem GitHub-Runner und hängt die ZIP-Pakete an
 ein Release – die Windows-Version lässt sich so ohne den eigenen PC verteilen.
 
@@ -142,6 +147,8 @@ Aufgaben samt Lösungsweg als Klartext gegenlesen:
 
 ```bash
 python tools/dump_tasks.py --topic zahlensysteme --all --count 2
+python tools/dump_tasks.py --topic ipv6 --all --count 2 --variant alle   # jede Unterkategorie einzeln
+python tools/dump_tasks.py --kind netz --variant okt3 --difficulty leicht
 ```
 
 ---
@@ -156,10 +163,10 @@ topics/base.py          Themen-Schnittstelle (Topic)
 topics/subnetting.py    Thema IPv4-Subnetting (bindet generator.py + solver.py an)
 topics/zahlensysteme.py Thema Zahlensysteme (Erzeugung, Lösungswege, Kontrolle)
 topics/ipv6.py          Thema IPv6-Grundlagen (Kürzen, Präfix, Typen, EUI-64)
-generator.py            Subnetting-Aufgaben (9 Typen, 3 Schwierigkeitsgrade)
+generator.py            Subnetting-Aufgaben (12 Typen, Unterkategorien, 3 Schwierigkeitsgrade)
 solver.py               Subnetting-Rechenlogik, Antwortprüfung, Lösungswege, ipaddress-Kontrolle
 stats.py                Statistik (JSON im Benutzerprofil, tolerant gelesen, atomar geschrieben)
-config.py               Einstellungen (QSettings): Thema, Schwierigkeit, Typen je Thema, Prüfung
+config.py               Einstellungen (QSettings): Thema, Schwierigkeit, Typen und Unterkategorien je Thema, Fokus, Prüfung
 theme.py                Farb-Token Dark/Light, Schriften, QSS-Erzeugung
 resources.py            Pfadauflösung (auch in der .exe) und portabler Modus
 styles/theme.qss        komplettes Styling (Token @accent, @card … werden ersetzt)
@@ -167,6 +174,7 @@ ui/main_window.py       Hauptfenster: Seitenleiste + Seitenstapel + Theme-Schalt
 ui/sidebar.py           Seitenleiste mit Icons
 ui/widgets.py           Karte, Bit-Kästchen, Schalter, Segment-Umschalter, Schritt-Karten …
 ui/task_view.py         Aufgabenkarte (Anzeige, Eingabe, Auswertung)
+ui/kind_picker.py       Aufgabenauswahl mit Unterkategorien (Popup „Aufgaben wählen“, Einstellungen), Fokus-Chip
 ui/icons.py             Vektor-Icons (SVG, eingefärbt)
 ui/pages/               practice, exam, cheatsheet (ein Blatt je Thema), statistics, settings
 assets/fonts/           Inter + JetBrains Mono (OFL-Lizenz, siehe LICENSE-Dateien)
@@ -174,7 +182,8 @@ assets/icon.ico|png     App-Icon (erzeugt mit tools/make_icon.py)
 tools/                  make_icon.py, screenshots.py (Offscreen-Screenshots), dump_tasks.py (Klartext), make_release.py (ZIP-Pakete), build_web.py (Web-App)
 setup.bat / start.bat / build_exe.bat   Einrichten, Starten und Bauen auf einem PC mit Python
 deploy_web.bat          Web-App bauen, committen, pushen (GitHub Pages)
-tests/                  test_solver.py, test_zahlensysteme.py, test_ipv6.py, test_topics_api.py, test_ui.py, test_portable.py, test_bridge.py
+tests/                  test_solver.py, test_zahlensysteme.py, test_ipv6.py, test_topics_api.py, test_ui.py, test_portable.py, test_bridge.py,
+                        test_variants.py, test_unterkategorien.py, test_neue_typen.py, test_schwaechen.py, test_oktal.py
 SubnetzTrainer.spec     PyInstaller-Spezifikation
 web/                    Web-App (PWA) – siehe Abschnitt „Web-App / iPhone“; web/py/bridge.py ist die Brücke zur Logik
 .github/workflows/      pages.yml (Web-App veröffentlichen), release.yml (Windows-.exe bei Tag v*)
@@ -199,14 +208,19 @@ Alle Seiten arbeiten nur über die Registry in `topics/__init__.py`. Ein Thema b
      `kind`, `difficulty`, `title`, `question`, `display`, `fields`, `hint`, optional `given`).
      `topic` und `kind_label` trägt die Registry automatisch nach. Die Zahlenfelder `ip`/`prefix` und
      `show_bits` (32-Bit-Kästchen) sind optional und nur für Subnetting gedacht.
-     Felder (`taskmodel.Field`) gibt es beliebig viele; Feldtypen: `ip`, `mask`, `cidr`, `int`, `bool`, `bin`, `hex`, `ipbin`,
-     `ipv6`, `ipv6_full`, `ipv6_prefix`, `ipv6_iid`, `choice`. Ein `bool`- oder `choice`-Feld (Auswahlknöpfe) muss das einzige Feld
+     Weitere JSON-taugliche Angaben (Listen, Texte, kleine Zahlen) passen in `data` (z. B. der VLSM-Bedarf).
+     Felder (`taskmodel.Field`) gibt es beliebig viele; Feldtypen: `ip`, `mask`, `cidr`, `int`, `bool`, `choice`, `bin`, `hex`,
+     `oct`, `ipbin`, `ipv6`, `ipv6_full`, `ipv6_prefix`, `ipv6_iid`, `mac`. Ein `bool`- oder `choice`-Feld (Auswahlknöpfe) muss das einzige Feld
      sein und bringt seine Knöpfe über `choices=[(wert, text), …]` mit.
      Einen **eigenen Feldtyp** meldest du einmal mit `taskmodel.register_field_kind(kind, eingabe_regex, beispiele, normalisierer)` an;
      Eingabefeld, Platzhalter (`placeholder_for`) und Antwortprüfung kennen ihn danach. Unbekannte Typen lösen einen Fehler aus.
    - `solve(task) -> Solution` liefert die Antworten, eine Kurzfassung und **genau fünf** `Step`-Objekte
      (HTML-Teilmenge: `<b>`, `<br>`, `<sup>`, `<sub>`; Zahlen mit `mono()` hervorheben).
    - `verify(task) -> bool` prüft die erwarteten Antworten unabhängig (Standardbibliothek erlaubt).
+   - Optional **Unterkategorien**: `variants = {typ: {schlüssel: (Titel, Kurzbeschreibung)}}`. Für diese Typen ruft die
+     Registry `make(kind, difficulty, rng, variant)` auf (`variant` = gewählter Schlüssel oder `""`); eine gewählte
+     Unterkategorie hat Vorrang vor dem Zahlenbereich der Schwierigkeit. `make` trägt die Unterkategorie in `Task.variant` ein
+     (auch ohne Vorgabe – für Statistik und „Nur diesen Typ üben“). Themen ohne Unterkategorien bleiben bei drei Argumenten.
 3. In `topics/__init__.py` die Klasse in `TOPICS` aufnehmen.
 4. Optional: ein Spickzettel-Blatt in `ui/pages/cheatsheet.py` (`sheets`-Dict) und Tests in `tests/`.
 
@@ -220,7 +234,7 @@ Beispiel, `tests/test_topics_api.py` zeigt ein Mini-Thema mit vier Feldern, eige
 
 | Taste          | Wirkung                                   |
 |----------------|-------------------------------------------|
-| Enter          | Antwort prüfen / nächste Aufgabe          |
+| Enter          | Antwort prüfen / nach falscher Antwort erneut prüfen / nach dem Lösen nächste Aufgabe |
 | Tab            | nächstes Eingabefeld                      |
 | H              | Hinweis anzeigen (Üben)                   |
 | Alt + ← / →    | Vorige / nächste Aufgabe im Verlauf (Üben) |
@@ -229,7 +243,8 @@ Beispiel, `tests/test_topics_api.py` zeigt ein Mini-Thema mit vier Feldern, eige
 
 Antworten dürfen in gängigen Schreibweisen eingegeben werden: Binär mit Leerzeichen oder `0b`,
 Hex mit `0x`, `h` oder klein geschrieben, Zahlen mit Tausenderpunkt, Präfix als `/24` oder `24`,
-IPv6 in jeder gültigen Schreibweise (beim Kürzen muss die Antwort selbst schon die Kurzform sein).
+IPv6 in jeder gültigen Schreibweise (beim Kürzen muss die Antwort selbst schon die Kurzform sein),
+Oktal mit oder ohne `0o`, MAC-Adressen mit `:`, `-`, Cisco-Punkten (`001a.2b3c.4d5e`) oder ohne Trenner.
 
 ---
 
