@@ -1,7 +1,7 @@
 // Seite „Üben“: Thema wählen, Aufgabe lösen, Hinweis, Lösungsweg in Schritt-Karten, Verlauf vor/zurück.
-import { h, clear, card, badge, button, segmented, stepCard, fadeIn, setState, icon } from '../ui.js';
+import { h, clear, card, badge, button, segmented, stepCard, fadeIn, setState, icon, toast } from '../ui.js';
 import { createTaskView } from '../taskview.js';
-import { openKindSheet, selectionSummary, focusText } from '../kindpicker.js';
+import { openKindSheet, selectionSummary, focusText, focusDetails, applyWeaknesses, WEAK_HINT } from '../kindpicker.js';
 import { cleanVariants, selectionContains } from '../store.js';
 
 const HISTORY_LIMIT = 50;
@@ -94,7 +94,10 @@ export function createPracticePage(ctx) {
     const focus = settings.focusActive(topic.key);
     chip.hidden = !focus;
     selectionText.hidden = !!focus;
-    if (focus) chipText.textContent = focusText(topic, focus);
+    if (focus) {
+      chipText.textContent = focusText(topic, focus);
+      chip.title = `${focusDetails(topic, focus)}\n\n✕ stellt die vorige Auswahl wieder her`;
+    }
     selectionText.textContent = selectionSummary(topic, settings.kinds, settings.variants);
     updateFocusButton();
   }
@@ -111,8 +114,14 @@ export function createPracticePage(ctx) {
 
   function openPicker() {
     if (sheet) return;
+    const btnWeak = button('Schwächen üben', {
+      variant: 'ghost', iconName: 'flame', title: 'Die drei schwächsten Typen/Unterkategorien dieses Themas laut Statistik üben',
+      onClick: () => {
+        if (applyWeaknesses(stats, settings, settings.topic)) { if (sheet) sheet.close(); } else toast(WEAK_HINT, { duration: 8000 });
+      },
+    });
     sheet = openKindSheet({
-      topic: settings.topicMeta(settings.topic), settings, anchor: btnPick,
+      topic: settings.topicMeta(settings.topic), settings, anchor: btnPick, extra: [btnWeak],
       onClose: () => {
         sheet = null;
         refreshSelection();
@@ -268,7 +277,7 @@ export function createPracticePage(ctx) {
         checked = answers;
       }
       if (!recorded) { // Statistik: nur der erste Prüfversuch zählt
-        stats.recordAttempt(task.kind, ok, 'uebung', task.difficulty, (performance.now() - started) / 1000);
+        stats.recordAttempt(task.kind, ok, 'uebung', task.difficulty, (performance.now() - started) / 1000, task.variant || '');
         recorded = true;
         sessionTotal += 1;
         sessionOk += ok ? 1 : 0;

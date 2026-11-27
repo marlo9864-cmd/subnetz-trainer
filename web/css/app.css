@@ -402,6 +402,20 @@ table.sheet td.ui { font-family: var(--ui); font-size: 13px; white-space: normal
 @keyframes sheet-pop { from { opacity: 0; transform: translate(-50%, -47%); } to { opacity: 1; transform: translate(-50%, -50%); } }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 
+/* ---------- Schwachstellen und Trefferquote je Unterkategorie ---------- */
+.weak-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 280px) auto; gap: 8px 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.weak-row:last-child { border-bottom: none; }
+.weak-row .top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.weak-row .top .name { min-width: 0; overflow-wrap: anywhere; }
+.meter { display: grid; grid-template-columns: minmax(40px, 1fr) auto; gap: 10px; align-items: center; }
+.meter .pct { font-family: var(--mono); font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--text); }
+.mini-bar { height: 10px; background: var(--input); border-radius: 5px; overflow: hidden; }
+.mini-bar > div { height: 100%; border-radius: 5px; }
+.mini-bar.ok > div { background: var(--success); }
+.mini-bar.warn > div { background: var(--warning); }
+.mini-bar.bad > div { background: var(--danger); }
+.meter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 320px); gap: 6px 14px; align-items: center; padding: 6px 0; }
+
 /* ---------- Toast + Installationshinweis ---------- */
 #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 90; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; font-size: 13px; box-shadow: 0 10px 32px var(--shadow); max-width: min(92vw, 460px); display: flex; gap: 12px; align-items: center; opacity: 0; pointer-events: none; transition: opacity 200ms; }
 #toast.show { opacity: 1; pointer-events: auto; }
@@ -458,6 +472,9 @@ table.sheet td.ui { font-family: var(--ui); font-size: 13px; white-space: normal
   .pick-sheet-foot .faint.grow { flex-basis: 100%; }
   .pick-sheet-foot .btn { flex: 1 1 auto; }
   .kind-row .check, .subkinds .check { min-height: 36px; }
+  .weak-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .weak-row .top { grid-column: 1 / -1; }
+  .meter-row { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 420px) {

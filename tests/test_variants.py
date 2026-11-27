@@ -182,7 +182,7 @@ def test_config_variants_focus_and_old_settings():
     # Fokus setzen, zweiter Fokus behält die Auswahl von davor, ✕ stellt sie wieder her
     cfg.set_focus("variantenthema", "eng", "b")
     assert cfg.kinds_for("variantenthema") == ["eng"] and cfg.variants_for("variantenthema") == {"eng": ["b"]}
-    assert cfg.focus_active("variantenthema")["kind"] == "eng"
+    assert cfg.focus_active("variantenthema")["entries"] == [["eng", "b"]]
     cfg.set_focus("variantenthema", "zahl", "mittel")
     cfg.clear_focus("variantenthema")
     assert cfg.kinds_for("variantenthema") == ["zahl", "wort"]

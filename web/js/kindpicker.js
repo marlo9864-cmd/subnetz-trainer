@@ -25,11 +25,37 @@ export function selectionSummary(topic, kinds, variants) {
   return text + (Object.keys(variants).length ? ' · eingeschränkt' : '');
 }
 
-// Text des Fokus-Chips, z. B. „Fokus: EUI-64 · Link-Local-Adresse“
+// „Typ · Unterkategorie“ (wie registry.entry_title)
+export function entryTitle(topic, kindKey, variant = '', short = false) {
+  const kind = topic && topic.kinds.find((k) => k.key === kindKey);
+  if (!kind) return kindKey;
+  const title = variant ? variantTitle(kind, variant) : '';
+  const name = short ? (kind.short || kind.title) : kind.title;
+  return title ? `${name} · ${title}` : name;
+}
+
+// Text des Fokus-Chips, z. B. „Fokus: EUI-64 · Link-Local-Adresse“ oder „Fokus: Schwächen (3)“
 export function focusText(topic, focus) {
-  const kind = topic.kinds.find((k) => k.key === focus.kind);
-  const title = focus.variant ? variantTitle(kind, focus.variant) : '';
-  return `Fokus: ${kind.short || kind.title}${title ? ` · ${title}` : ''}`;
+  if (focus.entries.length === 1) {
+    const [kind, variant] = focus.entries[0];
+    return `Fokus: ${entryTitle(topic, kind, variant, true)}`;
+  }
+  return `Fokus: ${focus.label || 'Auswahl'} (${focus.entries.length})`;
+}
+
+// alle Einträge eines Fokus, eine Zeile je Eintrag (Tooltip des Chips)
+export function focusDetails(topic, focus) {
+  return focus.entries.map(([kind, variant]) => entryTitle(topic, kind, variant)).join('\n');
+}
+
+export const WEAK_HINT = 'Noch zu wenig Daten für „Schwächen üben“: Ein Typ bzw. eine Unterkategorie zählt erst ab 5 Versuchen (gewertet werden die letzten 20) – und nur, wenn darunter Fehler waren.';
+
+// „Schwächen üben“: die drei schwächsten Einträge des Themas als Auswahl (mit ✕ wiederherstellbar)
+export function applyWeaknesses(stats, settings, topicKey) {
+  const weak = stats.weaknesses(topicKey).slice(0, 3);
+  if (!weak.length) return false;
+  settings.setFocusEntries(topicKey, weak.map((w) => [w.kind, w.variant]), 'Schwächen');
+  return true;
 }
 
 export function createKindPicker(topic, settings, { onChange = null } = {}) {

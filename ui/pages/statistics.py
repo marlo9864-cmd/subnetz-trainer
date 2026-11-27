@@ -1,4 +1,5 @@
-"""Statistik: Kennzahlen, Trefferquote pro Aufgabentyp (Balken), Verlauf (Linie), Prüfungen."""
+"""Statistik: Kennzahlen, Trefferquote pro Aufgabentyp (Balken), Verlauf (Linie), Schwachstellen,
+Trefferquote je Unterkategorie, Prüfungen."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -14,16 +15,17 @@ from PySide6.QtCharts import (
     QLineSeries,
     QValueAxis,
 )
-from PySide6.QtCore import QMargins, QPointF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QGradient, QLinearGradient, QPainter, QPen
+from PySide6.QtCore import QMargins, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QGradient, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from config import config
-from stats import Stats
+from stats import WEAK_MIN_ATTEMPTS, WEAK_WINDOW, Stats
 from topics import registry
 from theme import UI_FONT, Palette, qcolor, theme
 from ui.pages.base import BasePage
-from ui.widgets import Badge, Card, IconLabel, KpiTile, ResponsiveTiles, divider, label
+from ui.kind_picker import WEAK_HINT, apply_weaknesses
+from ui.widgets import Badge, Card, IconLabel, KpiTile, ResponsiveTiles, divider, label, make_button, set_state
 
 
 def _chart_font(size: int = 11) -> QFont:
@@ -32,7 +34,33 @@ def _chart_font(size: int = 11) -> QFont:
     return f
 
 
+class MiniBar(QWidget):
+    """Schmaler Balken für eine Trefferquote (0–1): grün ab 80 %, gelb ab 50 %, sonst rot."""
+
+    def __init__(self, rate: float, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.rate = max(0.0, min(1.0, rate))
+        self.setFixedHeight(10)
+        self.setMinimumWidth(60)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        palette = theme.palette
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QPainterPath()
+        track.addRoundedRect(QRectF(self.rect()), 5, 5)
+        painter.fillPath(track, qcolor(palette.input))
+        if self.rate > 0:
+            fill = QPainterPath()
+            fill.addRoundedRect(QRectF(0, 0, max(10.0, self.width() * self.rate), self.height()), 5, 5)
+            color = palette.success if self.rate >= 0.8 else (palette.warning if self.rate >= 0.5 else palette.danger)
+            painter.fillPath(fill, qcolor(color))
+
+
 class StatisticsPage(BasePage):
+    practice_requested = Signal(str)  # Thema – Fokus ist gesetzt, bitte zur Übungsseite wechseln
+
     def __init__(self, stats: Stats) -> None:
         super().__init__("Statistik", "Dein Fortschritt über alle Übungen und Prüfungen.")
         self.stats = stats
@@ -71,6 +99,44 @@ class StatisticsPage(BasePage):
         self.line_card.body.addWidget(self.line_empty)
         charts.addWidget(self.line_card, 0, 1)
         self.add_layout(charts)
+
+        # ---- Schwachstellen
+        self.weak_card = Card()
+        self.weak_card.body.setSpacing(0)
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(label("Schwachstellen", "CardTitle"))
+        col.addWidget(label(f"Je Typ und Unterkategorie gewertet über die letzten {WEAK_WINDOW} Versuche, ab "
+                            f"{WEAK_MIN_ATTEMPTS} Versuchen – die schwächsten zuerst.", "Faint", wrap=True))
+        head.addLayout(col, 1)
+        self.btn_weak = make_button("Schwächen üben", "default", "flame")
+        self.btn_weak.clicked.connect(self._practice_weaknesses)
+        head.addWidget(self.btn_weak, 0, Qt.AlignmentFlag.AlignTop)
+        self.weak_card.body.addLayout(head)
+        self.weak_msg = label("", "Faint", wrap=True)
+        self.weak_msg.setVisible(False)
+        self.weak_card.body.addWidget(self.weak_msg)
+        self.weak_box = QWidget()
+        self.weak_lay = QVBoxLayout(self.weak_box)
+        self.weak_lay.setContentsMargins(0, 8, 0, 0)
+        self.weak_lay.setSpacing(0)
+        self.weak_card.body.addWidget(self.weak_box)
+        self.add(self.weak_card)
+
+        # ---- Trefferquote je Unterkategorie (aktuelles Thema)
+        self.variant_card = Card()
+        self.variant_card.body.setSpacing(8)
+        self.variant_title = label("Trefferquote je Unterkategorie", "CardTitle", wrap=True)
+        self.variant_card.body.addWidget(self.variant_title)
+        self.variant_box = QWidget()
+        self.variant_grid = QGridLayout(self.variant_box)
+        self.variant_grid.setContentsMargins(0, 4, 0, 0)
+        self.variant_grid.setHorizontalSpacing(14)
+        self.variant_grid.setVerticalSpacing(8)
+        self.variant_card.body.addWidget(self.variant_box)
+        self.add(self.variant_card)
 
         self.exam_card = Card()
         self.exam_card.body.setSpacing(0)
@@ -115,7 +181,89 @@ class StatisticsPage(BasePage):
         self.kpi_exams.set_value(str(t["exams"]))
         self._build_bar_chart()
         self._build_line_chart()
+        self._build_weak_list()
+        self._build_variant_list()
         self._build_exam_list()
+
+    # ------------------------------------------------------------------ Schwachstellen
+    @staticmethod
+    def _clear(layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+    def _build_weak_list(self) -> None:
+        self._clear(self.weak_lay)
+        topic = registry.get(config.topic)
+        self.btn_weak.setToolTip(f"Die drei schwächsten Einträge von „{topic.title}“ als Auswahl übernehmen")
+        weak = self.stats.weaknesses()[:8]
+        if not weak:
+            self.weak_lay.addWidget(label("Noch keine Schwachstellen – entweder sitzt alles, oder es fehlen noch Versuche "
+                                          f"(mindestens {WEAK_MIN_ATTEMPTS} je Typ bzw. Unterkategorie).", "Faint", wrap=True))
+            return
+        for entry in weak:
+            row = QWidget()
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(0, 10, 0, 10)
+            lay.setSpacing(12)
+            if entry["topic"] in registry.keys():
+                lay.addWidget(Badge(registry.get(entry["topic"]).short, "neutral"), 0, Qt.AlignmentFlag.AlignVCenter)
+            name = label(registry.entry_title(entry["kind"], entry["variant"]), None, wrap=True)
+            name.setMinimumWidth(160)
+            lay.addWidget(name, 1)
+            rate = entry["ok"] / entry["total"]
+            bar = MiniBar(rate)
+            bar.setFixedWidth(140)  # gleich lange Balken -> Quoten untereinander vergleichbar
+            lay.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
+            pct = label(f"{entry['ok']} / {entry['total']} · {rate * 100:.0f} %", "Mono")
+            pct.setMinimumWidth(125)
+            pct.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            lay.addWidget(pct)
+            btn = make_button("Üben", "ghost", "target")
+            btn.setToolTip("Genau diesen Typ (und diese Unterkategorie) üben")
+            btn.clicked.connect(lambda _c=False, e=entry: self._practice_entry(e))
+            lay.addWidget(btn)
+            wrapper = QWidget()
+            w_lay = QVBoxLayout(wrapper)
+            w_lay.setContentsMargins(0, 0, 0, 0)
+            w_lay.setSpacing(0)
+            w_lay.addWidget(row)
+            w_lay.addWidget(divider())
+            self.weak_lay.addWidget(wrapper)
+
+    def _practice_entry(self, entry: dict) -> None:
+        """„Üben“ in der Schwachstellen-Liste: Fokus wie „Nur diesen Typ üben“, dann zur Übungsseite."""
+        topic = entry["topic"] if entry["topic"] in registry.keys() else config.topic
+        config.topic = topic
+        config.set_focus(topic, entry["kind"], entry["variant"])
+        self.practice_requested.emit(topic)
+
+    def _practice_weaknesses(self) -> None:
+        if apply_weaknesses(self.stats, config.topic):
+            self.weak_msg.setVisible(False)
+            self.practice_requested.emit(config.topic)
+            return
+        self.weak_msg.setText(WEAK_HINT)
+        set_state(self.weak_msg, "warn")
+        self.weak_msg.setVisible(True)
+
+    def _build_variant_list(self) -> None:
+        self._clear(self.variant_grid)
+        topic = registry.get(config.topic)
+        self.variant_title.setText(f"Trefferquote je Unterkategorie – {topic.title}")
+        rows = [r for r in self.stats.per_variant(topic.key) if r["variant"]]
+        if not rows:
+            self.variant_grid.addWidget(label("Noch keine Versuche mit Unterkategorie in diesem Thema.", "Faint", wrap=True), 0, 0, 1, 3)
+            return
+        for i, r in enumerate(rows):
+            rate = r["ok"] / r["total"]
+            name = label(registry.entry_title(r["kind"], r["variant"], short=True), "Muted", wrap=True)
+            self.variant_grid.addWidget(name, i, 0)
+            self.variant_grid.addWidget(MiniBar(rate), i, 1)
+            self.variant_grid.addWidget(label(f"{r['ok']} / {r['total']} · {rate * 100:.0f} %", "Mono"), i, 2)
+        self.variant_grid.setColumnStretch(0, 3)
+        self.variant_grid.setColumnStretch(1, 2)
 
     def _base_chart(self, animate: bool = False) -> QChart:
         chart = QChart()

@@ -42,6 +42,12 @@ def _default_path() -> str:
     return os.path.normpath(os.path.join(os.getcwd(), "stats.json"))
 
 
+# Schwachstellen: je Typ/Unterkategorie die letzten 20 Versuche, erst ab 5 Versuchen
+WEAK_WINDOW = 20
+WEAK_MIN_ATTEMPTS = 5
+WEAK_PRACTICE = 3  # „Schwächen üben“ nimmt die drei schwächsten Einträge
+
+
 def _clean_attempt(raw: object) -> dict | None:
     """Übernimmt nur Einträge mit brauchbaren Feldern."""
     if not isinstance(raw, dict):
@@ -58,7 +64,7 @@ def _clean_attempt(raw: object) -> dict | None:
     except (TypeError, ValueError):
         seconds = 0.0
     topic = registry.topic_of_kind(kind)
-    return {
+    result = {
         "t": when,
         "kind": kind,
         "topic": str(raw.get("topic") or (topic.key if topic else "")),
@@ -67,6 +73,10 @@ def _clean_attempt(raw: object) -> dict | None:
         "diff": str(raw.get("diff", "mittel")),
         "s": round(seconds, 1),
     }
+    variant = raw.get("variant")  # optional (Unterkategorie) – übernehmen, nicht verwerfen
+    if isinstance(variant, str) and variant.strip():
+        result["variant"] = variant.strip()[:40]
+    return result
 
 
 def _clean_exam(raw: object) -> dict | None:
@@ -83,6 +93,15 @@ def _clean_exam(raw: object) -> dict | None:
         return None
     return {"t": when, "score": score, "total": total, "s": seconds, "diff": str(raw.get("diff", "mittel")),
             "topic": str(raw.get("topic") or "")}
+
+
+def _entry_order(kind: str, variant: str) -> tuple[int, int]:
+    """Sortierschlüssel: Reihenfolge der Typen in der Registry, darin die der Unterkategorien."""
+    kinds = registry.all_kinds()
+    topic = registry.topic_of_kind(kind)
+    variants = list(topic.kind_variants(kind)) if topic else []
+    return (kinds.index(kind) if kind in kinds else len(kinds),
+            variants.index(variant) + 1 if variant in variants else 0)
 
 
 class Stats:
@@ -139,9 +158,10 @@ class Stats:
         self.save()
 
     # ------------------------------------------------------------ Schreiben
-    def record_attempt(self, kind: str, correct: bool, mode: str, difficulty: str, seconds: float = 0.0) -> None:
+    def record_attempt(self, kind: str, correct: bool, mode: str, difficulty: str, seconds: float = 0.0,
+                       variant: str = "") -> None:
         topic = registry.topic_of_kind(kind)
-        self.attempts.append({
+        entry = {
             "t": datetime.now().isoformat(timespec="seconds"),
             "kind": kind,
             "topic": topic.key if topic else "",
@@ -149,7 +169,10 @@ class Stats:
             "mode": mode,
             "diff": difficulty,
             "s": round(seconds, 1),
-        })
+        }
+        if variant:  # nur wenn vorhanden – alte Leser und Dateien bleiben gültig
+            entry["variant"] = variant
+        self.attempts.append(entry)
         self.save()
 
     def record_exam(self, score: int, total: int, seconds: float, difficulty: str, topic: str = "") -> None:
@@ -203,6 +226,41 @@ class Stats:
             if a["ok"]:
                 counts[a["kind"]][0] += 1
         return {k: tuple(counts[k]) for k in registry.all_kinds() if k in counts}
+
+    def per_variant(self, topic: str | None = None) -> list[dict]:
+        """Trefferquote je Typ und Unterkategorie: [{kind, variant, ok, total}] in Themen-Reihenfolge.
+
+        Versuche ohne Unterkategorie (alte Daten, Typen ohne Unterkategorien) zählen unter variant "".
+        """
+        counts: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+        for a in self.attempts:
+            if topic and a.get("topic") != topic:
+                continue
+            c = counts[(a["kind"], a.get("variant", ""))]
+            c[1] += 1
+            if a["ok"]:
+                c[0] += 1
+        return [{"kind": k, "variant": v, "ok": c[0], "total": c[1]}
+                for (k, v), c in sorted(counts.items(), key=lambda item: _entry_order(*item[0]))]
+
+    def weaknesses(self, topic: str | None = None, window: int = WEAK_WINDOW,
+                   min_attempts: int = WEAK_MIN_ATTEMPTS) -> list[dict]:
+        """Schwachstellen je Typ/Unterkategorie: gewertet über die letzten `window` Versuche, erst ab
+        `min_attempts` Versuchen, nur mit Fehlern; schwächste zuerst (bei Gleichstand mehr Fehler zuerst)."""
+        groups: dict[tuple[str, str, str], list[bool]] = defaultdict(list)
+        for a in self.attempts:
+            if topic and a.get("topic") != topic:
+                continue
+            groups[(a.get("topic", ""), a["kind"], a.get("variant", ""))].append(a["ok"])
+        result = []
+        for (topic_key, kind, variant), oks in groups.items():
+            recent = oks[-window:]
+            ok = sum(1 for x in recent if x)
+            if len(recent) < min_attempts or ok == len(recent):
+                continue
+            result.append({"topic": topic_key, "kind": kind, "variant": variant, "ok": ok, "total": len(recent)})
+        result.sort(key=lambda e: (e["ok"] / e["total"], -(e["total"] - e["ok"]), _entry_order(e["kind"], e["variant"])))
+        return result
 
     def per_topic(self) -> dict[str, tuple[int, int]]:
         """topic -> (richtig, gesamt)"""

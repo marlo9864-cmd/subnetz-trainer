@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from config import config
 from stats import Stats
 from topics import Task, registry
-from ui.kind_picker import FocusChip, KindPickerPopup, focus_text, selection_summary
+from ui.kind_picker import FocusChip, KindPickerPopup, apply_weaknesses, focus_details, focus_text, selection_summary
 from ui.pages.base import BasePage
 from ui.task_view import TaskView
 from ui.widgets import Badge, Card, Segmented, StepCard, fade_in, label, make_button
@@ -182,6 +182,7 @@ class PracticePage(BasePage):
         self.selection_lbl.setVisible(focus is None)
         if focus is not None:
             self.focus_chip.set_text(focus_text(topic, focus))
+            self.focus_chip.setToolTip(focus_details(focus) + "\n\n✕ stellt die vorige Auswahl wieder her")
         self.selection_lbl.setText(selection_summary(topic, config.kinds, config.variants))
         self._update_focus_button()
 
@@ -200,7 +201,7 @@ class PracticePage(BasePage):
     def open_picker(self) -> None:
         if self._picker is not None:
             return
-        self._picker = KindPickerPopup(config.topic, self)
+        self._picker = KindPickerPopup(config.topic, self, on_weaknesses=lambda: apply_weaknesses(self.stats, config.topic))
         self._picker.closed.connect(self._picker_closed)
         self._picker.show_below(self.btn_pick)
 
@@ -361,7 +362,8 @@ class PracticePage(BasePage):
             self._tries += 1
             self._checked = answers
         if not self._recorded:  # Statistik: nur der erste Prüfversuch zählt
-            self.stats.record_attempt(self.task.kind, ok, "uebung", self.task.difficulty, time.monotonic() - self._started)
+            self.stats.record_attempt(self.task.kind, ok, "uebung", self.task.difficulty, time.monotonic() - self._started,
+                                      self.task.variant)
             self._recorded = True
             self._session_total += 1
             self._session_ok += int(ok)

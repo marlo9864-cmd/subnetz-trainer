@@ -69,6 +69,7 @@ class MainWindow(QMainWindow):
         self.practice.prefix_changed.connect(self.cheatsheet.set_current_prefix)
         self.practice.topic_changed.connect(lambda key: self.cheatsheet.set_topic(key, remember=False))
         self.exam.go_practice.connect(lambda: self.show_page(0))
+        self.statistics.practice_requested.connect(self._practice_from_statistics)
         self.settings.stats_reset.connect(self.statistics.refresh)
         self.settings.stats_reset.connect(self.practice.refresh_badges)
         theme.changed.connect(self._sync_toggle)
@@ -78,6 +79,11 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+D"), self, activated=self.theme_toggle.toggle)
 
         self.cheatsheet.set_current_prefix(self.practice.task.cheatsheet_prefix if self.practice.task else 24)
+        self.show_page(0)
+
+    def _practice_from_statistics(self, topic: str) -> None:
+        """„Üben“ bzw. „Schwächen üben“ auf der Statistikseite: Fokus ist gesetzt -> zur Übungsseite."""
+        self.cheatsheet.set_topic(topic, remember=False)
         self.show_page(0)
 
     def show_page(self, index: int) -> None:

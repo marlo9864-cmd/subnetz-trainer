@@ -57,6 +57,15 @@ class _Registry:
         t = self.topic_of_kind(kind)
         return t.kind_short(kind) if t else kind
 
+    def entry_title(self, kind: str, variant: str = "", short: bool = False) -> str:
+        """„Typ · Unterkategorie“ für Statistik und Fokus (ohne Unterkategorie nur der Typ)."""
+        t = self.topic_of_kind(kind)
+        if t is None:
+            return kind
+        name = t.kind_short(kind) if short else t.kinds[kind][0]
+        title = t.variant_title(kind, variant)
+        return f"{name} · {title}" if title else name
+
     # ---- Unterkategorien
     @staticmethod
     def clean_variants(topic: Topic, variants: dict | None) -> dict[str, list[str]]:

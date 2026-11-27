@@ -3,6 +3,10 @@
 // als JSON-Datei exportieren und importieren – auch zwischen Desktop und Web.
 
 const SETTINGS_KEY = 'subnetz-trainer.settings';
+// Schwachstellen: je Typ/Unterkategorie die letzten 20 Versuche, erst ab 5 Versuchen (wie stats.py)
+export const WEAK_WINDOW = 20;
+export const WEAK_MIN_ATTEMPTS = 5;
+export const WEAK_PRACTICE = 3;
 const STATS_KEY = 'subnetz-trainer.stats';
 export const DIFFICULTY_KEYS = ['leicht', 'mittel', 'schwer'];
 
@@ -56,6 +60,30 @@ export function cleanVariants(topic, variants) {
 function sameVariants(a, b) {
   const ka = Object.keys(a);
   return ka.length === Object.keys(b).length && ka.every((k) => b[k] && a[k].join('|') === b[k].join('|'));
+}
+
+// Fokus-Einträge [Typ, Unterkategorie] bereinigen ("" = ganzer Typ, wie Config._clean_entries)
+function cleanEntries(topic, entries) {
+  const out = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!Array.isArray(e) || e.length !== 2) continue;
+    const kind = topic.kinds.find((k) => k.key === e[0]);
+    if (!kind) continue;
+    const variant = (kind.variants || []).some((v) => v.key === e[1]) ? e[1] : '';
+    if (!out.some(([k, v]) => k === kind.key && v === variant)) out.push([kind.key, variant]);
+  }
+  return out;
+}
+
+// Typen und Unterkategorien eines Fokus (wie Config._selection_of)
+function selectionOf(topic, entries) {
+  const kinds = topic.kinds.map((k) => k.key).filter((k) => entries.some((e) => e[0] === k));
+  const variants = {};
+  for (const kind of kinds) {
+    const chosen = entries.filter((e) => e[0] === kind).map((e) => e[1]);
+    if (!chosen.includes('')) variants[kind] = chosen;
+  }
+  return { kinds, variants: cleanVariants(topic, variants) };
 }
 
 // Passt eine Aufgabe (Typ, Unterkategorie) zur Auswahl? (wie registry.selection_contains)
@@ -162,11 +190,14 @@ class Settings extends Emitter {
     this.resetKinds(key);
   }
 
-  // ---- Fokus („Nur diesen Typ üben“): {kind, variant, prev_kinds, prev_variants}
+  // ---- Fokus („Nur diesen Typ üben“, „Schwächen üben“): {entries: [[typ, unterkategorie], …], label, prev_kinds, prev_variants}
   focusFor(topicKey) {
     const topic = this.topicMeta(topicKey);
     const data = this.data.focus && this.data.focus[topic.key];
-    return data && typeof data === 'object' && topic.kinds.some((k) => k.key === data.kind) ? data : null;
+    if (!data || typeof data !== 'object') return null;
+    const raw = Array.isArray(data.entries) ? data.entries : (data.kind ? [[data.kind, data.variant || '']] : []);
+    const entries = cleanEntries(topic, raw);
+    return entries.length ? { ...data, entries } : null;
   }
 
   focusActive(topicKey) {
@@ -174,23 +205,27 @@ class Settings extends Emitter {
     const topic = this.topicMeta(topicKey);
     const data = this.focusFor(topic.key);
     if (!data) return null;
-    const wanted = cleanVariants(topic, data.variant ? { [data.kind]: [data.variant] } : {});
-    const kinds = this._storedKinds(topic.key);
-    return kinds.length === 1 && kinds[0] === data.kind && sameVariants(this.variantsFor(topic.key), wanted) ? data : null;
+    const { kinds, variants } = selectionOf(topic, data.entries);
+    const stored = this._storedKinds(topic.key);
+    return stored.join('|') === kinds.join('|') && sameVariants(this.variantsFor(topic.key), variants) ? data : null;
   }
 
   setFocus(topicKey, kind, variant = '') {
+    this.setFocusEntries(topicKey, [[kind, variant]]);
+  }
+
+  setFocusEntries(topicKey, entries, label = '') {
     const topic = this.topicMeta(topicKey);
-    const kindMeta = topic.kinds.find((k) => k.key === kind);
-    if (!kindMeta) return;
-    const v = (kindMeta.variants || []).some((x) => x.key === variant) ? variant : '';
+    const clean = cleanEntries(topic, entries);
+    if (!clean.length) return;
     const active = this.focusActive(topic.key);
     const prev = active
       ? { prev_kinds: active.prev_kinds || [], prev_variants: active.prev_variants || {} } // Auswahl von VOR dem ersten Fokus
       : { prev_kinds: this._storedKinds(topic.key), prev_variants: this.variantsFor(topic.key) };
-    this.data.focus = { ...(this.data.focus || {}), [topic.key]: { kind, variant: v, ...prev } };
-    this.setKinds(topic.key, [kind]);
-    this.setVariants(topic.key, v ? { [kind]: [v] } : {});
+    this.data.focus = { ...(this.data.focus || {}), [topic.key]: { entries: clean, label, ...prev } };
+    const { kinds, variants } = selectionOf(topic, clean);
+    this.setKinds(topic.key, kinds);
+    this.setVariants(topic.key, variants);
   }
 
   clearFocus(topicKey, restore = true) {
@@ -280,6 +315,8 @@ class Stats extends Emitter {
       mode: String(raw.mode || 'uebung'),
       diff: String(raw.diff || 'mittel'),
       s: Number.isFinite(seconds) ? Math.round(seconds * 10) / 10 : 0,
+      // optional: Unterkategorie – übernehmen, nicht verwerfen (wie stats.py)
+      ...(typeof raw.variant === 'string' && raw.variant.trim() ? { variant: raw.variant.trim().slice(0, 40) } : {}),
     };
   }
 
@@ -304,12 +341,69 @@ class Stats extends Emitter {
     this.save();
   }
 
-  recordAttempt(kind, ok, mode, difficulty, seconds = 0) {
+  recordAttempt(kind, ok, mode, difficulty, seconds = 0, variant = '') {
     this.attempts.push({
       t: nowIso(), kind, topic: this.topicOfKind[kind] || '', ok: !!ok, mode, diff: difficulty,
       s: Math.round((Number(seconds) || 0) * 10) / 10,
+      ...(variant ? { variant } : {}),
     });
     this.save();
+  }
+
+  _entryOrder(kind, variant) {
+    // Reihenfolge der Typen wie in der Registry, darin die der Unterkategorien (wie stats._entry_order)
+    const k = this.allKinds.indexOf(kind);
+    const topic = this.meta.topics.find((t) => t.key === this.topicOfKind[kind]);
+    const kindMeta = topic && topic.kinds.find((x) => x.key === kind);
+    const v = kindMeta ? (kindMeta.variants || []).findIndex((x) => x.key === variant) : -1;
+    return [k < 0 ? this.allKinds.length : k, v + 1];
+  }
+
+  perVariant(topic = null) {
+    // Trefferquote je Typ und Unterkategorie (Versuche ohne Unterkategorie zählen unter "")
+    const counts = new Map();
+    for (const a of this.attempts) {
+      if (topic && a.topic !== topic) continue;
+      const key = `${a.kind}\u0000${a.variant || ''}`;
+      const c = counts.get(key) || { kind: a.kind, variant: a.variant || '', ok: 0, total: 0 };
+      c.total += 1;
+      if (a.ok) c.ok += 1;
+      counts.set(key, c);
+    }
+    return [...counts.values()].sort((x, y) => {
+      const [a1, a2] = this._entryOrder(x.kind, x.variant);
+      const [b1, b2] = this._entryOrder(y.kind, y.variant);
+      return a1 - b1 || a2 - b2;
+    });
+  }
+
+  weaknesses(topic = null, window = WEAK_WINDOW, minAttempts = WEAK_MIN_ATTEMPTS) {
+    // Schwachstellen je Typ/Unterkategorie: letzte `window` Versuche, ab `minAttempts`, nur mit Fehlern,
+    // schwächste zuerst (bei Gleichstand mehr Fehler zuerst) – wie Stats.weaknesses()
+    const groups = new Map();
+    for (const a of this.attempts) {
+      if (topic && a.topic !== topic) continue;
+      const key = `${a.topic}\u0000${a.kind}\u0000${a.variant || ''}`;
+      const g = groups.get(key) || { topic: a.topic, kind: a.kind, variant: a.variant || '', oks: [] };
+      g.oks.push(a.ok);
+      groups.set(key, g);
+    }
+    const result = [];
+    for (const g of groups.values()) {
+      const recent = g.oks.slice(-window);
+      const ok = recent.filter(Boolean).length;
+      if (recent.length < minAttempts || ok === recent.length) continue;
+      result.push({ topic: g.topic, kind: g.kind, variant: g.variant, ok, total: recent.length });
+    }
+    return result.sort((x, y) => {
+      const rate = x.ok / x.total - y.ok / y.total;
+      if (rate) return rate;
+      const errors = (y.total - y.ok) - (x.total - x.ok);
+      if (errors) return errors;
+      const [a1, a2] = this._entryOrder(x.kind, x.variant);
+      const [b1, b2] = this._entryOrder(y.kind, y.variant);
+      return a1 - b1 || a2 - b2;
+    });
   }
 
   recordExam(score, total, seconds, difficulty, topic = '') {

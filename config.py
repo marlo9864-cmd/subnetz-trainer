@@ -144,13 +144,40 @@ class Config(QObject):
         self._s.remove(f"variants/{t.key}")
         self.reset_kinds(t.key)
 
-    # ---- Fokus („Nur diesen Typ üben“)
+    # ---- Fokus („Nur diesen Typ üben“, „Schwächen üben“): Einträge [Typ, Unterkategorie]
+    @staticmethod
+    def _clean_entries(t, entries) -> list[list[str]]:
+        result: list[list[str]] = []
+        if not isinstance(entries, list):
+            return result
+        for entry in entries:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2 and entry[0] in t.kinds:
+                variant = entry[1] if isinstance(entry[1], str) and entry[1] in t.kind_variants(entry[0]) else ""
+                if [entry[0], variant] not in result:
+                    result.append([entry[0], variant])
+        return result
+
+    @staticmethod
+    def _selection_of(t, entries: list[list[str]]) -> tuple[list[str], dict[str, list[str]]]:
+        """Typen und Unterkategorien, die zu den Fokus-Einträgen gehören ("" = ganzer Typ)."""
+        kinds = [k for k in t.kinds if any(e[0] == k for e in entries)]
+        variants = {}
+        for kind in kinds:
+            chosen = [e[1] for e in entries if e[0] == kind]
+            if "" not in chosen:
+                variants[kind] = chosen
+        return kinds, registry.clean_variants(t, variants)
+
     def focus_for(self, topic: str) -> dict | None:
         t = registry.get(topic)
         data = self._json(f"focus/{t.key}", None)
-        if not isinstance(data, dict) or data.get("kind") not in t.kinds:
+        if not isinstance(data, dict):
             return None
-        return data
+        entries = data.get("entries")
+        if entries is None and "kind" in data:  # einzelner Eintrag
+            entries = [[data.get("kind"), data.get("variant") or ""]]
+        clean = self._clean_entries(t, entries)
+        return {**data, "entries": clean} if clean else None
 
     def focus_active(self, topic: str) -> dict | None:
         """Gespeicherter Fokus, solange die Auswahl noch genau darauf steht – sonst None."""
@@ -158,27 +185,31 @@ class Config(QObject):
         data = self.focus_for(t.key)
         if not data:
             return None
-        kind, variant = data["kind"], data.get("variant") or ""
-        wanted = registry.clean_variants(t, {kind: [variant]} if variant else {})
-        if self._stored_kinds(t.key) == [kind] and self.variants_for(t.key) == wanted:
+        kinds, variants = self._selection_of(t, data["entries"])
+        if self._stored_kinds(t.key) == kinds and self.variants_for(t.key) == variants:
             return data
         return None
 
     def set_focus(self, topic: str, kind: str, variant: str = "") -> None:
         """Nur noch diesen Typ (und diese Unterkategorie) üben; die Auswahl davor wird gemerkt."""
+        self.set_focus_entries(topic, [[kind, variant]])
+
+    def set_focus_entries(self, topic: str, entries: list, label: str = "") -> None:
+        """Auswahl auf diese Einträge [Typ, Unterkategorie] setzen (z. B. die drei größten Schwächen)."""
         t = registry.get(topic)
-        if kind not in t.kinds:
+        clean = self._clean_entries(t, entries)
+        if not clean:
             return
-        variant = variant if variant in t.kind_variants(kind) else ""
         active = self.focus_active(t.key)
         if active:  # schon im Fokus: die Auswahl von VOR dem ersten Fokus behalten
             prev_kinds, prev_variants = active.get("prev_kinds") or [], active.get("prev_variants") or {}
         else:
             prev_kinds, prev_variants = self._stored_kinds(t.key), self.variants_for(t.key)
         self._s.setValue(f"focus/{t.key}", json.dumps(
-            {"kind": kind, "variant": variant, "prev_kinds": prev_kinds, "prev_variants": prev_variants}))
-        self.set_kinds(t.key, [kind])
-        self.set_variants(t.key, {kind: [variant]} if variant else {})
+            {"entries": clean, "label": label, "prev_kinds": prev_kinds, "prev_variants": prev_variants}))
+        kinds, variants = self._selection_of(t, clean)
+        self.set_kinds(t.key, kinds)
+        self.set_variants(t.key, variants)
 
     def clear_focus(self, topic: str, restore: bool = True) -> None:
         """Fokus beenden; mit restore=True gilt wieder die Auswahl von davor."""

@@ -230,7 +230,7 @@ class ExamPage(BasePage):
         self.view.show_feedback("Antwort gespeichert.", None)
         task = self.tasks[self.index]
         self.items.append(ExamItem(task, given, ok))
-        self.stats.record_attempt(task.kind, ok, "pruefung", task.difficulty)
+        self.stats.record_attempt(task.kind, ok, "pruefung", task.difficulty, variant=task.variant)
         self.view.set_locked(True)
         self.btn_submit.setEnabled(False)
         self.btn_skip.setEnabled(False)
@@ -242,7 +242,7 @@ class ExamPage(BasePage):
             return
         task = self.tasks[self.index]
         self.items.append(ExamItem(task, self.view.answers(), False, skipped=True))
-        self.stats.record_attempt(task.kind, False, "pruefung", task.difficulty)
+        self.stats.record_attempt(task.kind, False, "pruefung", task.difficulty, variant=task.variant)
         self._advance()
 
     def _advance(self) -> None:

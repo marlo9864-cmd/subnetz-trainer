@@ -1,9 +1,20 @@
-// Statistik: Kennzahlen (auch je Thema), Trefferquote pro Aufgabentyp (Balken), Verlauf (Linie), Prüfungen.
-import { h, clear, card, badge, kpiTile, fmtTime } from '../ui.js';
+// Statistik: Kennzahlen (auch je Thema), Trefferquote pro Aufgabentyp (Balken), Verlauf (Linie),
+// Schwachstellen, Trefferquote je Unterkategorie, Prüfungen.
+import { h, clear, card, badge, button, kpiTile, fmtTime, toast } from '../ui.js';
 import { barChart, lineChart } from '../charts.js';
+import { entryTitle, applyWeaknesses, WEAK_HINT } from '../kindpicker.js';
+import { WEAK_WINDOW, WEAK_MIN_ATTEMPTS } from '../store.js';
+
+function meter(ok, total) {
+  const rate = total ? ok / total : 0;
+  const state = rate >= 0.8 ? 'ok' : (rate >= 0.5 ? 'warn' : 'bad');
+  return h('div', { class: 'meter' },
+    h('div', { class: `mini-bar ${state}` }, h('div', { style: { width: `${Math.max(4, Math.round(rate * 100))}%` } })),
+    h('span', { class: 'pct', text: `${ok} / ${total} · ${Math.round(rate * 100)} %` }));
+}
 
 export function createStatisticsPage(ctx) {
-  const { meta, settings, stats } = ctx;
+  const { meta, settings, stats, bus, navigate } = ctx;
   const page = h('section', { class: 'page', id: 'page-statistik' });
   page.append(h('div', { class: 'page-head' }, h('h1', { text: 'Statistik' }),
     h('p', { class: 'subtitle', text: 'Dein Fortschritt über alle Übungen und Prüfungen.' })));
@@ -23,6 +34,56 @@ export function createStatisticsPage(ctx) {
   const lineCard = card('', h('h2', { class: 'card-title', text: 'Verlauf: Trefferquote der letzten 10 Aufgaben' }), lineBox, lineEmpty);
   page.append(h('div', { class: 'grid-2' }, barCard, lineCard));
 
+  // Schwachstellen (alle Themen) mit „Üben“ je Zeile, „Schwächen üben“ für das aktuelle Thema
+  const weakList = h('div', { class: 'list' });
+  const btnWeak = button('Schwächen üben', { iconName: 'flame', onClick: practiceWeaknesses });
+  page.append(card('',
+    h('div', { class: 'card-head' },
+      h('div', { class: 'grow' }, h('h2', { class: 'card-title', text: 'Schwachstellen' }),
+        h('div', { class: 'faint', text: `Je Typ und Unterkategorie gewertet über die letzten ${WEAK_WINDOW} Versuche, ab ${WEAK_MIN_ATTEMPTS} Versuchen – die schwächsten zuerst.` })),
+      btnWeak),
+    weakList));
+
+  // Trefferquote je Unterkategorie (aktuelles Thema)
+  const variantTitle = h('h2', { class: 'card-title' });
+  const variantList = h('div', { class: 'list' });
+  page.append(card('', variantTitle, variantList));
+
+  function focusAndPractice(topicKey, kind, variant) {
+    if (topicKey !== settings.topic) { settings.topic = topicKey; bus.emit('topic', topicKey); }
+    settings.setFocus(topicKey, kind, variant);
+    navigate('ueben');
+  }
+
+  function practiceWeaknesses() {
+    if (applyWeaknesses(stats, settings, settings.topic)) navigate('ueben');
+    else toast(WEAK_HINT, { duration: 8000 });
+  }
+
+  function refreshWeak() {
+    const topic = settings.topicMeta(settings.topic);
+    btnWeak.title = `Die drei schwächsten Einträge von „${topic.title}“ als Auswahl übernehmen`;
+    clear(weakList);
+    const weak = stats.weaknesses().slice(0, 8);
+    if (!weak.length) {
+      weakList.append(h('p', { class: 'faint', style: { margin: '12px 0 0' }, text: `Noch keine Schwachstellen – entweder sitzt alles, oder es fehlen noch Versuche (mindestens ${WEAK_MIN_ATTEMPTS} je Typ bzw. Unterkategorie).` }));
+    }
+    for (const w of weak) {
+      const t = meta.topics.find((x) => x.key === w.topic);
+      weakList.append(h('div', { class: 'weak-row' },
+        h('div', { class: 'top' }, t ? badge(t.short, 'neutral') : null, h('span', { class: 'name', text: entryTitle(t, w.kind, w.variant) })),
+        meter(w.ok, w.total),
+        button('Üben', { variant: 'ghost', iconName: 'target', cls: 'small', title: 'Genau diesen Typ (und diese Unterkategorie) üben', onClick: () => focusAndPractice(w.topic || settings.topic, w.kind, w.variant) })));
+    }
+    variantTitle.textContent = `Trefferquote je Unterkategorie – ${topic.title}`;
+    clear(variantList);
+    const rows = stats.perVariant(topic.key).filter((r) => r.variant);
+    if (!rows.length) variantList.append(h('p', { class: 'faint', style: { margin: 0 }, text: 'Noch keine Versuche mit Unterkategorie in diesem Thema.' }));
+    for (const r of rows) {
+      variantList.append(h('div', { class: 'meter-row' }, h('span', { class: 'muted', text: entryTitle(topic, r.kind, r.variant, true) }), meter(r.ok, r.total)));
+    }
+  }
+
   const examList = h('div', { class: 'list' });
   page.append(card('', h('h2', { class: 'card-title', text: 'Letzte Prüfungen' }), examList));
 
@@ -41,6 +102,7 @@ export function createStatisticsPage(ctx) {
     }
     kpiTopic.set(parts.length ? parts.join('') : '–');
     kpiExams.setText(String(t.exams));
+    refreshWeak();
 
     const perKind = stats.perKind();
     barEmpty.hidden = perKind.length > 0;

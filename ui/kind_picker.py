@@ -22,8 +22,21 @@ from PySide6.QtWidgets import (
 )
 
 from config import config
+from stats import WEAK_MIN_ATTEMPTS, WEAK_PRACTICE, WEAK_WINDOW
 from topics import Topic, registry
-from ui.widgets import Card, label, make_button
+from ui.widgets import Card, label, make_button, set_state
+
+WEAK_HINT = (f"Noch zu wenig Daten für „Schwächen üben“: Ein Typ bzw. eine Unterkategorie zählt erst ab "
+             f"{WEAK_MIN_ATTEMPTS} Versuchen (gewertet werden die letzten {WEAK_WINDOW}) – und nur, wenn darunter Fehler waren.")
+
+
+def apply_weaknesses(stats, topic_key: str) -> bool:
+    """„Schwächen üben“: die drei schwächsten Einträge des Themas als Auswahl (mit ✕ wiederherstellbar)."""
+    weak = stats.weaknesses(topic_key)[:WEAK_PRACTICE]
+    if not weak:
+        return False
+    config.set_focus_entries(topic_key, [[w["kind"], w["variant"]] for w in weak], label="Schwächen")
+    return True
 
 
 def selection_summary(topic: Topic, kinds: list[str], variants: dict[str, list[str]]) -> str:
@@ -41,11 +54,18 @@ def selection_summary(topic: Topic, kinds: list[str], variants: dict[str, list[s
 
 
 def focus_text(topic: Topic, focus: dict) -> str:
-    """Text des Fokus-Chips, z. B. „Fokus: EUI-64 · Link-Local-Adresse“."""
-    kind = focus["kind"]
-    text = f"Fokus: {topic.kind_short(kind)}"
-    title = topic.variant_title(kind, focus.get("variant") or "")
-    return f"{text} · {title}" if title else text
+    """Text des Fokus-Chips, z. B. „Fokus: EUI-64 · Link-Local-Adresse“ oder „Fokus: Schwächen (3)“."""
+    entries = focus["entries"]
+    if len(entries) == 1:
+        kind, variant = entries[0]
+        title = topic.variant_title(kind, variant)
+        return f"Fokus: {topic.kind_short(kind)}" + (f" · {title}" if title else "")
+    return f"Fokus: {focus.get('label') or 'Auswahl'} ({len(entries)})"
+
+
+def focus_details(focus: dict) -> str:
+    """Alle Einträge des Fokus, eine Zeile je Eintrag (Tooltip des Chips)."""
+    return "\n".join(registry.entry_title(kind, variant) for kind, variant in focus["entries"])
 
 
 class TriCheckBox(QCheckBox):
@@ -196,8 +216,9 @@ class KindPickerPopup(QWidget):
 
     closed = Signal()
 
-    def __init__(self, topic_key: str, parent: QWidget) -> None:
+    def __init__(self, topic_key: str, parent: QWidget, on_weaknesses=None) -> None:
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self._on_weaknesses = on_weaknesses  # liefert False, wenn es zu wenig Daten gibt
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         topic = registry.get(topic_key)
@@ -236,9 +257,15 @@ class KindPickerPopup(QWidget):
         self.scroll = scroll
         card.body.addWidget(scroll, 1)
 
+        self.summary_lbl = label("", "Faint", wrap=True)
+        card.body.addWidget(self.summary_lbl)
         foot = QHBoxLayout()
-        self.summary_lbl = label("", "Faint")
-        foot.addWidget(self.summary_lbl, 1)
+        if on_weaknesses is not None:
+            self.btn_weak = make_button("Schwächen üben", "ghost", "flame")
+            self.btn_weak.setToolTip("Die drei schwächsten Typen/Unterkategorien dieses Themas laut Statistik üben")
+            self.btn_weak.clicked.connect(self._weaknesses)
+            foot.addWidget(self.btn_weak)
+        foot.addStretch()
         self.btn_default = make_button("Standard", "ghost", "refresh")
         self.btn_default.setToolTip("Standardauswahl der Schwierigkeit")
         self.btn_default.clicked.connect(self._reset)
@@ -257,6 +284,14 @@ class KindPickerPopup(QWidget):
 
     def _update_summary(self) -> None:
         self.summary_lbl.setText(self.picker.summary())
+        set_state(self.summary_lbl, "")
+
+    def _weaknesses(self) -> None:
+        if self._on_weaknesses():
+            self.close()
+            return
+        self.summary_lbl.setText(WEAK_HINT)
+        set_state(self.summary_lbl, "warn")
 
     def show_below(self, anchor: QWidget) -> None:
         """Unter dem Button öffnen, aber immer ganz im Fenster bzw. auf dem Bildschirm."""
