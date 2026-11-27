@@ -106,6 +106,10 @@ def network_of(groups: list[int], prefix: int) -> list[int]:
     return int_to_groups(groups_to_int(groups) & prefix_mask(prefix))
 
 
+def _groups_text(n: int) -> str:
+    return "eine volle Gruppe" if n == 1 else f"{n} volle Gruppen"
+
+
 def iid_text(groups: list[int]) -> str:
     """Interface-ID (letzte vier Gruppen) ohne führende Nullen, ohne ::-Kürzung."""
     return ":".join(f"{g:x}" for g in groups[4:])
@@ -123,6 +127,8 @@ def address_type(groups: list[int]) -> str:
         return "multicast"
     if 0xFE80 <= first <= 0xFEBF:
         return "linklocal"
+    if 0xFEC0 <= first <= 0xFEFF:
+        return "sitelocal"
     if 0xFC00 <= first <= 0xFDFF:
         return "ula"
     if 0x2000 <= first <= 0x3FFF:
@@ -137,9 +143,81 @@ TYPES: dict[str, tuple[str, str, str]] = {
     "ula": ("Unique Local", "fc00::/7 (praktisch fd00::/8)", "privat, nicht im Internet routbar – das IPv6-Gegenstück zu 10.x/192.168.x"),
     "multicast": ("Multicast", "ff00::/8", "an eine Gruppe von Empfängern, z. B. ff02::1 = alle Knoten im Link"),
     "loopback": ("Loopback", "::1/128", "der eigene Rechner, wie 127.0.0.1"),
+    "sitelocal": ("Site-Local (veraltet)", "fec0::/10 (erste Gruppe fec0–feff)",
+                  "früher für standortinterne Adressen gedacht, seit 2004 abgeschafft (RFC 3879) – heute nimmt man Unique Local"),
 }
 TYPE_CHOICES = [("gua", "Global Unicast"), ("linklocal", "Link-Local"), ("ula", "Unique Local"),
-                ("multicast", "Multicast"), ("loopback", "Loopback")]
+                ("multicast", "Multicast"), ("loopback", "Loopback"), ("sitelocal", "Site-Local (veraltet)")]
+
+# ----------------------------------------------------------------------------
+# Unterkategorien
+# ----------------------------------------------------------------------------
+
+TYPE_VARIANTS: dict[str, tuple[str, str]] = {
+    "gua": ("Schwerpunkt Global Unicast", "2000::/3 – daneben ff0e::, fd00::, fe80::"),
+    "linklocal": ("Schwerpunkt Link-Local", "fe80::/10 – daneben ff02::, fc00::/7, fec0::/10"),
+    "ula": ("Schwerpunkt Unique Local", "fc00::/7 – daneben fe80::, fec0::, 2001:db8::"),
+    "multicast": ("Schwerpunkt Multicast", "ff00::/8 – daneben fe80::, fd00::, ::1"),
+    "loopback": ("Schwerpunkt Loopback", "::1 – daneben fe80::1, ff02::1, 2001:db8::1"),
+}
+EUI64_VARIANTS: dict[str, tuple[str, str]] = {
+    "iid": ("Interface-ID", "MAC → Interface-ID"),
+    "linklocal": ("Link-Local-Adresse bilden", "fe80:: + Interface-ID"),
+    "slaac": ("Adresse per SLAAC mit /64-Präfix", "Präfix + Interface-ID"),
+    "mac": ("rückwärts: MAC aus Interface-ID", "ff:fe streichen, Bit zurückkippen"),
+}
+KUERZEN_VARIANTS: dict[str, tuple[str, str]] = {
+    "eine": ("eine Nullfolge", "genau eine Folge aus Nullgruppen wird ::"),
+    "einzeln": ("nur einzelne Nullgruppen (kein ::)", "„::“ ist hier nicht erlaubt"),
+    "mehrere": ("mehrere Folgen / Gleichstand", "längste bzw. erste Folge wird ::"),
+}
+PRAEFIX_VARIANTS: dict[str, tuple[str, str]] = {
+    "gruppe": ("Gruppengrenze (/16, /32, /48, /64)", "ganze Gruppen behalten"),
+    "nibble": ("Nibble-Grenze (/52, /56, /60)", "ganze Hex-Ziffern behalten"),
+    "bit": ("mitten im Nibble (z. B. /50, /58, /61)", "eine Hex-Ziffer bitweise maskieren"),
+}
+PRAEFIX_PREFIXES: dict[str, list[int]] = {
+    "gruppe": [16, 32, 48, 64],
+    "nibble": [52, 56, 60],
+    "bit": [p for p in range(41, 64) if p % 4],
+}
+SUBNETZ_VARIANTS: dict[str, tuple[str, str]] = {
+    "48_64": ("/48 → /64", "Subnetz-ID = ganze 4. Gruppe"),
+    "56_64": ("/56 → /64", "Subnetz-ID = letzte zwei Hex-Ziffern"),
+    "48_56": ("/48 → /56", "Subnetz-ID = erste zwei Hex-Ziffern"),
+    "48_52": ("/48 → /52", "Subnetz-ID = erste Hex-Ziffer"),
+}
+SUBNETZ_SHAPES: dict[str, tuple[int, int]] = {"48_64": (48, 64), "56_64": (56, 64), "48_56": (48, 56), "48_52": (48, 52)}
+VARIANTS: dict[str, dict[str, tuple[str, str]]] = {
+    "kuerzen": KUERZEN_VARIANTS,
+    "praefix": PRAEFIX_VARIANTS,
+    "typ": TYPE_VARIANTS,
+    "subnetz": SUBNETZ_VARIANTS,
+    "eui64": EUI64_VARIANTS,
+}
+
+
+def kuerzen_variant(groups: list[int]) -> str:
+    """Unterkategorie beim Kürzen: Anzahl der Folgen aus mindestens zwei Nullgruppen."""
+    long_runs = sum(1 for _, length in zero_runs(groups) if length >= 2)
+    return "einzeln" if long_runs == 0 else ("eine" if long_runs == 1 else "mehrere")
+
+
+def praefix_variant(prefix: int) -> str:
+    """Unterkategorie einer IPv6-Präfixlänge: Gruppen-, Nibble- oder Bitgrenze."""
+    return "gruppe" if prefix % 16 == 0 else ("nibble" if prefix % 4 == 0 else "bit")
+
+
+def _zero_patterns() -> dict[str, list[list[int]]]:
+    """Alle Muster für die sechs Gruppen hinter 2001:db8 (1 = Gruppe ≠ 0), nach Unterkategorie sortiert."""
+    result: dict[str, list[list[int]]] = {key: [] for key in KUERZEN_VARIANTS}
+    for bits in range(1, 63):  # weder nur Nullen noch ganz ohne Null
+        pattern = [(bits >> i) & 1 for i in range(6)]
+        result[kuerzen_variant([1, 1] + pattern)].append(pattern)
+    return result
+
+
+ZERO_PATTERNS = _zero_patterns()
 
 
 # ----------------------------------------------------------------------------
@@ -243,6 +321,23 @@ def normalize_iid(text: str, strict: bool = False) -> str | None:
     return ":".join(f"{int(p, 16):x}" for p in parts)
 
 
+def normalize_mac(text: str, strict: bool = False) -> str | None:
+    """MAC-Adresse mit „:“, „-“, Cisco-Punkten oder ohne Trenner -> 'aa:bb:cc:dd:ee:ff'."""
+    t = text.strip().lower().replace(" ", "")
+    digits = t.replace(":", "").replace("-", "").replace(".", "")
+    if len(digits) != 12 or any(c not in HEX for c in digits):
+        return None
+    if ":" in t or "-" in t:
+        parts = t.split(":" if ":" in t else "-")
+        if len(parts) != 6 or any(len(part) != 2 for part in parts):
+            return None
+    elif "." in t:
+        parts = t.split(".")
+        if len(parts) != 3 or any(len(part) != 4 for part in parts):
+            return None
+    return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
+
+
 def normalize_choice(text: str, strict: bool = False) -> str | None:
     t = text.strip().lower()
     return t or None
@@ -253,6 +348,7 @@ register_field_kind("ipv6_full", r"^[0-9a-fA-F: ]{0,45}$", ["2001:0db8:0000:0000
 register_field_kind("ipv6_prefix", r"^[0-9a-fA-F:/ ]{0,49}$", ["2001:db8::/32", "2001:db8:1::/48"], normalize_ipv6_prefix)
 register_field_kind("ipv6_iid", r"^[0-9a-fA-F: ]{0,25}$", ["1:2:3:4", "2aa:ff:fe11:2233"], normalize_iid)
 register_field_kind("choice", r"^.{0,40}$", [""], normalize_choice)
+register_field_kind("mac", r"^[0-9a-fA-F:.\- ]{0,17}$", ["00:1a:2b:3c:4d:5e", "02-00-5e-10-00-01"], normalize_mac)
 
 
 # ----------------------------------------------------------------------------
@@ -270,10 +366,10 @@ class IPv6Topic(Topic):
         "ausschreiben": ("Adresse ausschreiben", ":: auflösen, 8 Gruppen à 4 Ziffern"),
         "praefix": ("Netzpräfix bestimmen", "Adresse + /n → Präfix"),
         "interface_id": ("Interface-ID", "letzte 64 Bit einer Adresse"),
-        "typ": ("Adresstyp erkennen", "Global, Link-Local, ULA, Multicast, Loopback"),
-        "subnetz": ("Subnetz bilden", "Subnetz Nr. k aus einem /48"),
+        "typ": ("Adresstyp erkennen", "Global, Link-Local, ULA, Multicast, Loopback, Site-Local"),
+        "subnetz": ("Subnetz bilden", "Subnetz Nr. k aus einem /48 oder /56"),
         "anzahl": ("Anzahl Subnetze", "2^(neuer − alter Präfix)"),
-        "eui64": ("EUI-64 aus MAC", "Interface-ID aus der MAC-Adresse"),
+        "eui64": ("EUI-64 aus MAC", "Interface-ID, Link-Local, SLAAC, rückwärts"),
     }
     short_names = {
         "kuerzen": "Kürzen",
@@ -292,6 +388,7 @@ class IPv6Topic(Topic):
     }
     difficulty_help = ("Leicht: eine Nullfolge, Präfix /64 · Mittel: einzelne Nullgruppen, /48–/64 · "
                        "Schwer: mehrere Nullfolgen (RFC-5952-Regeln), /32–/64, EUI-64.")
+    variants = VARIANTS
 
     # ------------------------------------------------------------------ Zufallsadressen
     @staticmethod
@@ -331,7 +428,12 @@ class IPv6Topic(Topic):
 
     def _typed_groups(self, rng: random.Random, difficulty: str) -> tuple[list[int], str]:
         """Adresse eines zufälligen Typs (für „Adresstyp erkennen“)."""
-        pool = ["gua", "linklocal", "multicast", "loopback"] if difficulty == "leicht" else list(TYPES)
+        if difficulty == "leicht":
+            pool = ["gua", "linklocal", "multicast", "loopback"]
+        elif difficulty == "mittel":
+            pool = ["gua", "linklocal", "ula", "multicast", "loopback"]
+        else:
+            pool = list(TYPES)  # inkl. Site-Local (veraltet)
         kind = rng.choice(pool)
         tail = [rng.randint(0, 0xFFFF) for _ in range(4)]
         if kind == "gua":
@@ -346,19 +448,73 @@ class IPv6Topic(Topic):
         elif kind == "multicast":
             groups = rng.choice([[0xFF02, 0, 0, 0, 0, 0, 0, 1], [0xFF02, 0, 0, 0, 0, 0, 0, 2],
                                  [0xFF05, 0, 0, 0, 0, 0, 1, 3], [0xFF02, 0, 0, 0, 0, 1, 0xFF00 | rng.randint(0, 0xFF), rng.randint(0, 0xFFFF)]])
+        elif kind == "sitelocal":
+            groups = [rng.choice([0xFEC0, 0xFED1, 0xFEFF]), 0, 0, rng.randint(1, 0xFFFF)] + tail
         else:
             groups = [0, 0, 0, 0, 0, 0, 0, 1]
         return groups, kind
 
-    # ------------------------------------------------------------------ Aufgaben
-    def make(self, kind: str, difficulty: str, rng: random.Random) -> Task:
-        return getattr(self, f"_make_{kind}")(difficulty, rng)
+    @staticmethod
+    def _type_example(rng: random.Random, kind: str) -> list[int]:
+        """Adresse eines Typs, gestreut über seinen ganzen Bereich (für Schwerpunkt-Aufgaben)."""
+        def r16() -> int:
+            return rng.randint(0, 0xFFFF)
 
-    def _make_kuerzen(self, difficulty: str, rng: random.Random) -> Task:
-        groups = self._gua_groups(rng, difficulty)
+        if kind == "gua":
+            return [rng.randint(0x2000, 0x3FFF), r16(), r16(), rng.choice([0, r16()])] + [r16() for _ in range(4)]
+        if kind == "linklocal":
+            middle = [0, 0, 0] if rng.random() < 0.7 else [r16(), r16(), r16()]
+            return [rng.randint(0xFE80, 0xFEBF)] + middle + [r16() for _ in range(4)]
+        if kind == "ula":
+            first = rng.randint(0xFD00, 0xFDFF) if rng.random() < 0.75 else rng.randint(0xFC00, 0xFCFF)
+            return [first, r16(), r16(), r16()] + [r16() for _ in range(4)]
+        if kind == "multicast":
+            first = 0xFF00 | (rng.choice([0, 0, 0, 1, 3]) << 4) | rng.choice([1, 2, 2, 2, 4, 5, 8, 0xE])
+            tail = rng.choice([[0, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 2], [0, 0, 0, 0, 1, 3], [0, 0, 0, 0, 0, 0xFB],
+                               [0, 0, 0, 0, 0, 0x101], [0, 0, 0, 1, 0xFF00 | rng.randint(0, 0xFF), r16()]])
+            return [first, 0] + tail
+        if kind == "sitelocal":
+            return [rng.randint(0xFEC0, 0xFEFF), 0, 0, rng.randint(1, 0xFFFF)] + [r16() for _ in range(4)]
+        return [0, 0, 0, 0, 0, 0, 0, 1]
+
+    def _type_confuser(self, rng: random.Random, focus: str) -> tuple[list[int], str]:
+        """Verwechslungskandidat zum Schwerpunkt (anderer Typ, der ähnlich aussieht)."""
+        if focus == "loopback":  # andere Adressen, die auf ::1 enden
+            return rng.choice([
+                ([0xFE80, 0, 0, 0, 0, 0, 0, 1], "linklocal"),
+                ([0xFF02, 0, 0, 0, 0, 0, 0, 1], "multicast"),
+                ([0x2001, 0x0DB8, 0, 0, 0, 0, 0, 1], "gua"),
+                ([0xFD00 | rng.randint(0, 0xFF), rng.randint(0, 0xFFFF), rng.randint(0, 0xFFFF), 0, 0, 0, 0, 1], "ula"),
+            ])
+        options = {
+            "gua": ["ff0e", "ula", "linklocal", "sitelocal"],
+            "linklocal": ["ff02", "ula", "sitelocal", "gua"],
+            "ula": ["linklocal", "sitelocal", "multicast", "gua"],
+            "multicast": ["linklocal", "ula", "sitelocal", "loopback"],
+        }[focus]
+        pick = rng.choice(options)
+        if pick == "ff0e":  # Multicast mit globalem Scope – „global“, aber kein Global Unicast
+            return [0xFF0E, 0, 0, 0, 0, 0, rng.randint(0, 0xFF), rng.randint(1, 0xFFFF)], "multicast"
+        if pick == "ff02":  # Multicast mit Link-Local-Scope – „Link-Local“, aber Multicast
+            return rng.choice([[0xFF02, 0, 0, 0, 0, 0, 0, rng.choice([1, 2, 0xFB])],
+                               [0xFF02, 0, 0, 0, 0, 1, 0xFF00 | rng.randint(0, 0xFF), rng.randint(0, 0xFFFF)]]), "multicast"
+        return self._type_example(rng, pick), pick
+
+    # ------------------------------------------------------------------ Aufgaben
+    def make(self, kind: str, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        maker = getattr(self, f"_make_{kind}")
+        return maker(difficulty, rng, variant) if kind in self.variants else maker(difficulty, rng)
+
+    def _make_kuerzen(self, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        if variant in ZERO_PATTERNS:
+            # gewählte Unterkategorie hat Vorrang vor der Schwierigkeit
+            pattern = rng.choice(ZERO_PATTERNS[variant])
+            groups = [0x2001, 0x0DB8] + [self._rand_group(rng, small=rng.random() < 0.4) if bit else 0 for bit in pattern]
+        else:
+            groups = self._gua_groups(rng, difficulty)
         expected = compress(groups)
         return Task(
-            kind="kuerzen", difficulty=difficulty, title="IPv6-Adresse kürzen",
+            kind="kuerzen", variant=kuerzen_variant(groups), difficulty=difficulty, title="IPv6-Adresse kürzen",
             question="Schreibe die Adresse in der kürzesten gültigen Form (RFC 5952).",
             display=full_form(groups), ip=groups_to_int(groups),
             fields=[Field("kurz", "Gekürzte Adresse", placeholder_for("ipv6", expected), "ipv6", expected, strict=True)],
@@ -380,17 +536,20 @@ class IPv6Topic(Topic):
             given=[("Ziel", "8 Gruppen · 4 Ziffern")],
         )
 
-    def _make_praefix(self, difficulty: str, rng: random.Random) -> Task:
-        prefix = 64 if difficulty == "leicht" else rng.choice([48, 56, 64] if difficulty == "mittel" else [32, 48, 52, 56, 60, 64])
+    def _make_praefix(self, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        if variant in PRAEFIX_PREFIXES:
+            prefix = rng.choice(PRAEFIX_PREFIXES[variant])
+        else:
+            prefix = 64 if difficulty == "leicht" else rng.choice([48, 56, 64] if difficulty == "mittel" else [32, 48, 52, 56, 60, 64])
         groups = [0x2001, 0x0DB8] + [rng.randint(1, 0xFFFF) for _ in range(6)]
         net = network_of(groups, prefix)
         expected = f"{compress(net)}/{prefix}"
         return Task(
-            kind="praefix", difficulty=difficulty, title="Netzpräfix bestimmen",
+            kind="praefix", variant=praefix_variant(prefix), difficulty=difficulty, title="Netzpräfix bestimmen",
             question=f"Zu welchem Netzpräfix gehört diese Adresse? Gib den Präfix mit Länge an (…/{prefix}).",
             display=f"{compress(groups)}", ip=groups_to_int(groups), prefix=prefix,
             fields=[Field("praefix", "Netzpräfix", placeholder_for("ipv6_prefix", expected), "ipv6_prefix", expected, strict=True)],
-            hint=f"/{prefix} = {prefix // 16} volle Gruppen" + (f" + {prefix % 16} Bit der nächsten Gruppe" if prefix % 16 else "")
+            hint=f"/{prefix} = {_groups_text(prefix // 16)}" + (f" + {prefix % 16} Bit der nächsten Gruppe" if prefix % 16 else "")
                  + ". Diese Bits bleiben, alles dahinter wird 0 – dann kürzen und /"
                  f"{prefix} anhängen.",
             given=[("Präfixlänge", f"/{prefix}")],
@@ -417,32 +576,69 @@ class IPv6Topic(Topic):
             given=[("Präfixlänge", "/64")],
         )
 
-    def _make_typ(self, difficulty: str, rng: random.Random) -> Task:
-        groups, kind = self._typed_groups(rng, difficulty)
+    def _make_typ(self, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        display = ""
+        if variant in TYPE_VARIANTS:
+            # Schwerpunkt: etwa die Hälfte hat den gewählten Typ (über den ganzen Bereich gestreut),
+            # der Rest sind Verwechslungskandidaten
+            if rng.random() < 0.5:
+                kind = variant
+                groups = self._type_example(rng, kind)
+                if kind == "loopback":  # verschiedene Schreibweisen derselben Adresse
+                    display = rng.choice(["::1", "0:0:0:0:0:0:0:1", full_form(groups), "0::1", "::0:1"])
+            else:
+                groups, kind = self._type_confuser(rng, variant)
+        else:
+            groups, kind = self._typed_groups(rng, difficulty)
+            variant = kind if kind in TYPE_VARIANTS else ""
         return Task(
-            kind="typ", difficulty=difficulty, title="Adresstyp erkennen",
+            kind="typ", variant=variant, difficulty=difficulty, title="Adresstyp erkennen",
             question="Um welchen Adresstyp handelt es sich?",
-            display=compress(groups), ip=groups_to_int(groups),
+            display=display or compress(groups), ip=groups_to_int(groups),
             fields=[Field("typ", "Adresstyp", "", "choice", kind, choices=list(TYPE_CHOICES))],
-            hint="Die erste Gruppe verrät den Typ: 2000–3fff global, fe80–febf Link-Local, fc00–fdff Unique Local, "
-                 "ff… Multicast, ::1 Loopback.",
+            hint="Die erste Gruppe verrät den Typ: 2000–3fff global, fe80–febf Link-Local, fec0–feff Site-Local (veraltet), "
+                 "fc00–fdff Unique Local, ff… Multicast, ::1 Loopback.",
         )
 
-    def _make_subnetz(self, difficulty: str, rng: random.Random) -> Task:
+    def _make_subnetz(self, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        if variant not in SUBNETZ_SHAPES:
+            if difficulty == "leicht":
+                variant = "48_64"
+            elif difficulty == "mittel":
+                variant = rng.choice(["48_64", "48_64", "56_64", "48_56"])
+            else:
+                variant = rng.choice(list(SUBNETZ_SHAPES))
+        old, new = SUBNETZ_SHAPES[variant]
+        bits = new - old
         base = [0x2001, 0x0DB8, rng.randint(1, 0xFFFF), 0, 0, 0, 0, 0]
-        k = rng.randint(1, 15) if difficulty == "leicht" else (rng.randint(16, 255) if difficulty == "mittel" else rng.randint(256, 65535))
+        if old == 56:
+            base[3] = rng.randint(1, 0xFF) << 8  # das /56 selbst liegt schon in der vierten Gruppe
+        if variant == "48_64":
+            k = rng.randint(1, 15) if difficulty == "leicht" else (rng.randint(16, 255) if difficulty == "mittel" else rng.randint(256, 65535))
+        else:
+            k = rng.randint(1, 2 ** bits - 1)  # Nr. 0 wäre das Ausgangsnetz selbst
         sub = list(base)
-        sub[3] = k
-        expected = f"{compress(sub)}/64"
+        sub[3] = base[3] | (k << (64 - new))
+        expected = f"{compress(sub)}/{new}"
+        hints = {
+            "48_64": "Die Subnetz-ID ist die vierte Gruppe (16 Bit). Die Nummer dezimal → hexadezimal umrechnen "
+                     "(wiederholt durch 16 teilen) und dort eintragen; Rest bleibt 0.",
+            "56_64": "Bei /56 → /64 sind die letzten 8 Bit der vierten Gruppe (zwei Hex-Ziffern) die Subnetz-ID: Nummer "
+                     "zweistellig in Hex umrechnen und hinten in die vierte Gruppe schreiben, vorne bleibt das /56.",
+            "48_56": "Bei /48 → /56 sind die ersten 8 Bit der vierten Gruppe (zwei Hex-Ziffern) die Subnetz-ID: Nummer "
+                     "zweistellig in Hex umrechnen, vorne in die vierte Gruppe schreiben, hinten bleiben zwei Nullen.",
+            "48_52": "Bei /48 → /52 ist die erste Hex-Ziffer der vierten Gruppe (4 Bit) die Subnetz-ID: Nummer in Hex "
+                     "umrechnen und vorne eintragen, die übrigen drei Ziffern bleiben 0.",
+        }
         return Task(
-            kind="subnetz", difficulty=difficulty, title="Subnetz aus einem /48 bilden",
-            question=f"Das /48-Netz wird in /64-Subnetze geteilt. Wie lautet der Präfix von Subnetz Nr. {k} "
+            kind="subnetz", variant=variant, difficulty=difficulty, title=f"Subnetz aus einem /{old} bilden",
+            question=f"Das /{old}-Netz wird in /{new}-Subnetze geteilt. Wie lautet der Präfix von Subnetz Nr. {k} "
                      f"(Subnetz-ID = Nummer in Hex, Nr. 0 ist das erste)?",
-            display=f"{compress(base)}/48", ip=groups_to_int(base), prefix=48, subnet_index=k,
-            fields=[Field("praefix", "Subnetz-Präfix (/64)", placeholder_for("ipv6_prefix", expected), "ipv6_prefix", expected, strict=True)],
-            hint="Die Subnetz-ID ist die vierte Gruppe (16 Bit). Die Nummer dezimal → hexadezimal umrechnen "
-                 "(wiederholt durch 16 teilen) und dort eintragen; Rest bleibt 0.",
-            given=[("Anzahl Subnetze", "65.536 (16 Bit)"), ("Gesuchtes Subnetz", f"Nr. {k}")],
+            display=f"{compress(base)}/{old}", ip=groups_to_int(base), prefix=old, subnet_index=k, subnet_count=new,
+            fields=[Field("praefix", f"Subnetz-Präfix (/{new})", placeholder_for("ipv6_prefix", expected), "ipv6_prefix",
+                          expected, strict=True)],
+            hint=hints[variant],
+            given=[("Anzahl Subnetze", f"{2 ** bits:,} ({bits} Bit)".replace(",", ".")), ("Gesuchtes Subnetz", f"Nr. {k}")],
         )
 
     def _make_anzahl(self, difficulty: str, rng: random.Random) -> Task:
@@ -463,13 +659,54 @@ class IPv6Topic(Topic):
             given=[("Rechenweg", "2^(neu − alt)")],
         )
 
-    def _make_eui64(self, difficulty: str, rng: random.Random) -> Task:
+    def _make_eui64(self, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        if variant not in EUI64_VARIANTS:
+            variant = "iid" if difficulty == "leicht" else rng.choice(
+                ["iid", "linklocal", "slaac"] if difficulty == "mittel" else list(EUI64_VARIANTS))
         mac = [rng.randint(0, 0xFF) & 0xFE] + [rng.randint(0, 0xFF) for _ in range(5)]  # Unicast-MAC
         if difficulty == "leicht":
             mac[0] &= 0xFC  # U/L-Bit 0 -> nach dem Kippen 1 (klassischer Lehrbuchfall)
-        expected = iid_text([0, 0, 0, 0] + eui64_groups(mac))
+        iid_groups = eui64_groups(mac)
+        expected = iid_text([0, 0, 0, 0] + iid_groups)
+        mac_int = int("".join(f"{b:02x}" for b in mac), 16)
+        if variant == "linklocal":
+            address = compress([0xFE80, 0, 0, 0] + iid_groups)
+            return Task(
+                kind="eui64", variant=variant, difficulty=difficulty, title="Link-Local-Adresse aus MAC (EUI-64)",
+                question="Welche Link-Local-Adresse bildet die Schnittstelle aus dieser MAC-Adresse "
+                         "(fe80::/64 + Interface-ID nach modifiziertem EUI-64)?",
+                display=mac_text(mac).upper(), ip=mac_int, prefix=64,
+                fields=[Field("adresse", "Link-Local-Adresse", placeholder_for("ipv6", address), "ipv6", address)],
+                hint="Erst die Interface-ID bilden: MAC teilen, ff:fe einfügen, im ersten Byte das Bit mit Wert 2 kippen. "
+                     "Dann fe80:0:0:0 davorsetzen und kürzen.",
+                given=[("Präfix", "fe80::/64"), ("Verfahren", "modifiziertes EUI-64")],
+            )
+        if variant == "slaac":
+            net = [0x2001, 0x0DB8, rng.randint(1, 0xFFFF), rng.randint(0, 0xFFFF), 0, 0, 0, 0]
+            address = compress(net[:4] + iid_groups)
+            return Task(
+                kind="eui64", variant=variant, difficulty=difficulty, title="Adresse per SLAAC (EUI-64)",
+                question="Der Router kündigt dieses /64-Präfix an. Welche Adresse bildet der Host per SLAAC aus seiner "
+                         "MAC-Adresse (Interface-ID nach modifiziertem EUI-64)?",
+                display=mac_text(mac).upper(), ip=mac_int, ip2=groups_to_int(net), prefix=64,
+                fields=[Field("adresse", "Adresse per SLAAC", placeholder_for("ipv6", address), "ipv6", address)],
+                hint="Interface-ID nach EUI-64 bilden (ff:fe einfügen, im ersten Byte das Bit mit Wert 2 kippen) und hinter "
+                     "die vier Gruppen des Präfixes setzen; dann kürzen.",
+                given=[("Präfix (Router Advertisement)", f"{compress(net)}/64"), ("Verfahren", "modifiziertes EUI-64")],
+            )
+        if variant == "mac":
+            mac_expected = mac_text(mac)
+            return Task(
+                kind="eui64", variant=variant, difficulty=difficulty, title="MAC-Adresse aus der Interface-ID",
+                question="Aus welcher MAC-Adresse ist diese Interface-ID nach dem modifizierten EUI-64-Verfahren entstanden?",
+                display=expected, ip=mac_int, prefix=64,
+                fields=[Field("mac", "MAC-Adresse", placeholder_for("mac", mac_expected), "mac", mac_expected)],
+                hint="Interface-ID ausschreiben (vier Gruppen à vier Hex-Ziffern), das ff:fe in der Mitte streichen und "
+                     "im ersten Byte das Bit mit Wert 2 zurückkippen.",
+                given=[("Interface-ID", "64 Bit"), ("Gesucht", "MAC-Adresse, 48 Bit")],
+            )
         return Task(
-            kind="eui64", difficulty=difficulty, title="Interface-ID aus MAC-Adresse (EUI-64)",
+            kind="eui64", variant=variant, difficulty=difficulty, title="Interface-ID aus MAC-Adresse (EUI-64)",
             question="Bilde aus der MAC-Adresse die Interface-ID nach dem modifizierten EUI-64-Verfahren.",
             display=mac_text(mac).upper(), ip=int("".join(f"{b:02x}" for b in mac), 16),
             fields=[Field("iid", "Interface-ID (4 Gruppen)", placeholder_for("ipv6_iid", expected), "ipv6_iid", expected)],
@@ -541,18 +778,25 @@ class IPv6Topic(Topic):
         net = network_of(groups, prefix)
         result = f"{compress(net)}/{prefix}"
         if rest_bits:
-            g = groups[full_groups]
-            kept_hex = rest_bits // 4
-            kept_digits = f"{g:04x}"[:kept_hex]
-            partial = (f"Gruppe {full_groups + 1} = {g:04x}: Die ersten {rest_bits} Bit bleiben"
-                       + (f" (= die {'erste Hex-Ziffer' if kept_hex == 1 else f'ersten {kept_hex} Hex-Ziffern'} „{kept_digits}“)"
-                          if rest_bits % 4 == 0 else " (bitweise maskieren)")
-                       + f", der Rest wird 0 → {net[full_groups]:04x}.")
+            digits = f"{groups[full_groups]:04x}"
+            whole, odd = divmod(rest_bits, 4)
+            kept = f"die {'erste Hex-Ziffer' if whole == 1 else f'ersten {whole} Hex-Ziffern'} „{digits[:whole]}“"
+            if odd == 0:
+                detail = f"= {kept}"
+            else:
+                d = int(digits[whole], 16)
+                masked = d & (0xF << (4 - odd)) & 0xF
+                which = "nächsten" if whole else "ersten"
+                detail = ((f"= {kept} und " if whole else "= ")
+                          + f"{'das erste Bit' if odd == 1 else f'die ersten {odd} Bit'} der {which} Hex-Ziffer: "
+                          + f"{digits[whole]} = {d:04b} → {masked:04b} = {masked:x}")
+            partial = (f"Gruppe {full_groups + 1} = {digits}: Die ersten {rest_bits} Bit bleiben ({detail}), "
+                       f"der Rest wird 0 → {net[full_groups]:04x}.")
         else:
             partial = f"Die Grenze liegt genau zwischen Gruppe {full_groups} und {full_groups + 1} – keine Teilgruppe."
         steps = [
             Step("Präfixlänge in Gruppen umrechnen",
-                 f"/{prefix} = {prefix} Bit = {full_groups} volle Gruppen (je 16 Bit)"
+                 f"/{prefix} = {prefix} Bit = {_groups_text(full_groups)} (je 16 Bit)"
                  + (f" + {rest_bits} Bit der nächsten Gruppe." if rest_bits else ".")),
             Step("Adresse ausschreiben", mono(full_form(groups))),
             Step("Netzanteil behalten, Hostanteil nullen",
@@ -587,9 +831,10 @@ class IPv6Topic(Topic):
         first = f"{groups[0]:04x}"
         steps = [
             Step("Erste Gruppe anschauen",
-                 f"{mono(compress(groups))} beginnt mit {mono(first)}."),
+                 (f"{mono(task.display)} ist gekürzt {mono(compress(groups))} – " if task.display != compress(groups) else "")
+                 + f"{mono(compress(groups))} beginnt mit {mono(first)}."),
             Step("Bereiche kennen",
-                 "<br>".join(f"{TYPES[k][1]} → {TYPES[k][0]}" for k in ("gua", "linklocal", "ula", "multicast", "loopback"))),
+                 "<br>".join(f"{TYPES[k][1]} → {TYPES[k][0]}" for k in ("gua", "linklocal", "ula", "multicast", "loopback", "sitelocal"))),
             Step("Zuordnen",
                  f"{mono(first)} liegt im Bereich {rng_text}." if kind != "loopback"
                  else f"{mono(compress(groups))} ist genau die Loopback-Adresse ::1."),
@@ -600,26 +845,39 @@ class IPv6Topic(Topic):
 
     def _solve_subnetz(self, task: Task) -> Solution:
         base = int_to_groups(task.ip)
+        old = task.prefix or 48
+        new = task.subnet_count or 64
+        bits = new - old
         k = task.subnet_index or 0
         sub = list(base)
-        sub[3] = k
-        result = f"{compress(sub)}/64"
-        div_lines, remainders, m = [], [], k
+        sub[3] = base[3] | (k << (64 - new))
+        result = f"{compress(sub)}/{new}"
+        div_lines, m = [], k
         while m > 0:
             r = m % 16
-            remainders.append(r)
             div_lines.append(f"{m} ÷ 16 = {m // 16} Rest {r}" + (f" (= {HEX[r]})" if r >= 10 else ""))
             m //= 16
-        hex_k = f"{k:x}"
+        digits = bits // 4
+        hex_k = f"{k:0{digits}x}"
+        first_digit = (old - 48) // 4 + 1  # erste Hex-Ziffer der Subnetz-ID innerhalb der vierten Gruppe
+        if digits == 4:
+            where = "Die Subnetz-ID ist die ganze vierte Gruppe (vier Hex-Ziffern)."
+        elif digits == 1:
+            where = f"Die Subnetz-ID ist die {first_digit}. Hex-Ziffer der vierten Gruppe."
+        else:
+            where = f"Die Subnetz-ID sind die Hex-Ziffern {first_digit}–{first_digit + digits - 1} der vierten Gruppe."
+        padded = f", auf {digits} Stellen aufgefüllt: {mono(hex_k)}" if len(f"{k:x}") < digits else ""
+        count = f"{2 ** bits:,}".replace(",", ".")
         steps = [
             Step("Aufbau erkennen",
-                 f"{mono(compress(base) + '/48')}: 48 Bit Netz (drei Gruppen) + 16 Bit Subnetz-ID (vierte Gruppe) + 64 Bit Interface-ID. "
-                 f"Mit 16 Bit sind 2<sup>16</sup> = 65.536 Subnetze möglich."),
+                 f"{mono(compress(base) + '/' + str(old))} → /{new}: {new} − {old} = {bits} Bit Subnetz-ID, "
+                 f"also 2<sup>{bits}</sup> = {count} Subnetze. {where}"),
             Step("Subnetznummer in Hex umrechnen",
-                 (("<br>".join(div_lines) + f"<br>Reste von unten nach oben: {mono(hex_k)}") if div_lines else "Nr. 0 → 0")
-                 + f" (dezimal {k} = hex {hex_k})."),
+                 (("<br>".join(div_lines) + f"<br>Reste von unten nach oben: {mono(f'{k:x}')}") if div_lines else "Nr. 0 → 0")
+                 + f" (dezimal {k} = hex {k:x}{padded})."),
             Step("In die vierte Gruppe eintragen",
-                 f"{mono(':'.join(f'{g:04x}' for g in sub[:4]))} – die Interface-ID bleibt 0."),
+                 f"Vierte Gruppe: {mono(f'{base[3]:04x}')} → {mono(f'{sub[3]:04x}')}<br>"
+                 f"{mono(':'.join(f'{g:04x}' for g in sub[:4]))} – alle Bits hinter /{new} bleiben 0."),
             Step("Kürzen und Präfixlänge anhängen",
                  f"{mono(full_form(sub))} → {mono(compress(sub))} → {mono(result)}"),
             Step("Ergebnis", f"Subnetz Nr. {k}: {mono(result)}"),
@@ -645,6 +903,11 @@ class IPv6Topic(Topic):
         return Solution({"anzahl": str(count)}, f"{count} Subnetze", steps)
 
     def _solve_eui64(self, task: Task) -> Solution:
+        keys = {f.key for f in task.fields}
+        if "mac" in keys:
+            return self._solve_eui64_mac(task)
+        if "adresse" in keys:
+            return self._solve_eui64_address(task)
         mac = [(task.ip >> (8 * (5 - i))) & 0xFF for i in range(6)]
         first = mac[0]
         flipped = first ^ 0x02
@@ -668,6 +931,58 @@ class IPv6Topic(Topic):
                  f"Interface-ID {mono(iid)}; die Link-Local-Adresse wäre {mono(compress([0xFE80, 0, 0, 0] + groups))}."),
         ]
         return Solution({"iid": iid}, iid, steps)
+
+    def _solve_eui64_address(self, task: Task) -> Solution:
+        """Link-Local-Adresse bzw. SLAAC-Adresse aus MAC: Interface-ID bilden, Präfix davorsetzen."""
+        mac = [(task.ip >> (8 * (5 - i))) & 0xFF for i in range(6)]
+        first, flipped = mac[0], mac[0] ^ 0x02
+        groups = eui64_groups(mac)
+        left = ":".join(f"{b:02x}" for b in mac[:3])
+        right = ":".join(f"{b:02x}" for b in mac[3:])
+        if task.ip2 is not None:
+            net = int_to_groups(task.ip2)[:4]
+            prefix_text = f"Das angekündigte Präfix {mono(compress(net + [0, 0, 0, 0]) + '/64')} liefert die ersten vier Gruppen"
+        else:
+            net = [0xFE80, 0, 0, 0]
+            prefix_text = f"Link-Local-Adressen beginnen immer mit {mono('fe80::/64')}, also mit den Gruppen fe80:0:0:0"
+        address = net + groups
+        result = compress(address)
+        steps = [
+            Step("MAC teilen, ff:fe einfügen",
+                 f"{mono(mac_text(mac))} → {mono(left)} | {mono(right)} → {mono(left + ':ff:fe:' + right)} (64 Bit)."),
+            Step("U/L-Bit kippen",
+                 f"Im ersten Byte wird das Bit mit Wert 2 umgedreht: {mono(f'{first:02x}')} = {first:08b} → "
+                 f"{flipped:08b} = {mono(f'{flipped:02x}')}."),
+            Step("Interface-ID in vier Gruppen",
+                 f"{mono(':'.join(f'{g:04x}' for g in groups))} = {mono(iid_text([0, 0, 0, 0] + groups))}"),
+            Step("Präfix davorsetzen",
+                 f"{prefix_text}:<br>{mono(full_form(address))}"),
+            Step("Kürzen", f"{mono(full_form(address))} → {mono(result)}"),
+        ]
+        return Solution({"adresse": result}, result, steps)
+
+    def _solve_eui64_mac(self, task: Task) -> Solution:
+        """Rückwärts: aus der Interface-ID die MAC-Adresse (ff:fe streichen, U/L-Bit zurückkippen)."""
+        mac = [(task.ip >> (8 * (5 - i))) & 0xFF for i in range(6)]
+        groups = eui64_groups(mac)
+        octets = [b for g in groups for b in (g >> 8, g & 0xFF)]
+        flipped, original = octets[0], octets[0] ^ 0x02
+        result = mac_text(mac)
+        steps = [
+            Step("Interface-ID ausschreiben",
+                 f"{mono(task.display)} → {mono(':'.join(f'{g:04x}' for g in groups))} = acht Bytes "
+                 f"{mono(' '.join(f'{b:02x}' for b in octets))}."),
+            Step("ff:fe streichen",
+                 f"Die Bytes 4 und 5 sind das eingefügte {mono('ff fe')} – weg damit: "
+                 f"{mono(' '.join(f'{b:02x}' for b in octets[:3] + octets[5:]))} (48 Bit)."),
+            Step("U/L-Bit zurückkippen",
+                 f"Im ersten Byte das Bit mit Wert 2 wieder umdrehen: {mono(f'{flipped:02x}')} = {flipped:08b} → "
+                 f"{original:08b} = {mono(f'{original:02x}')}."),
+            Step("Als MAC-Adresse schreiben", f"Sechs Bytes mit Doppelpunkten: {mono(result)}"),
+            Step("Ergebnis",
+                 f"MAC-Adresse {mono(result.upper())}. Probe: vorwärts ergibt sie wieder die Interface-ID {mono(task.display)}."),
+        ]
+        return Solution({"mac": result}, result.upper(), steps)
 
     # ------------------------------------------------------------------ Kontrolle
     def verify(self, task: Task) -> bool:
@@ -693,12 +1008,17 @@ class IPv6Topic(Topic):
                 "ula": (int(addr) >> 121) == 0x7E,  # fc00::/7
                 "multicast": addr.is_multicast,
                 "loopback": addr.is_loopback,
+                "sitelocal": addr.is_site_local,
             }
             return checks.get(expected["typ"], False)
         if kind == "subnetz":
-            base = ipaddress.IPv6Network((task.ip, 48), strict=False)
-            sub = list(base.subnets(new_prefix=64))[task.subnet_index or 0]
-            return expected["praefix"] == f"{sub.network_address.compressed}/64"
+            old, new = task.prefix or 48, task.subnet_count or 64
+            base = ipaddress.IPv6Network((task.ip, old))  # strict: das Ausgangsnetz hat keine Hostbits
+            k = task.subnet_index or 0
+            if not 0 <= k < 2 ** (new - old):
+                return False
+            sub = ipaddress.IPv6Network((int(base.network_address) + k * 2 ** (128 - new), new))
+            return sub.subnet_of(base) and expected["praefix"] == f"{sub.network_address.compressed}/{new}"
         if kind == "anzahl":
             return int(expected["anzahl"]) == 2 ** ((task.subnet_count or 0) - task.prefix)
         if kind == "eui64":
@@ -706,6 +1026,15 @@ class IPv6Topic(Topic):
             octets = [mac[0] ^ 0x02] + mac[1:3] + [0xFF, 0xFE] + mac[3:]
             iid_int = int("".join(f"{b:02x}" for b in octets), 16)
             addr = ipaddress.IPv6Address((0xFE80 << 112) | iid_int)
-            groups = addr.exploded.split(":")[4:]
-            return expected["iid"] == ":".join(f"{int(g, 16):x}" for g in groups)
+            if "iid" in expected:
+                groups = addr.exploded.split(":")[4:]
+                return expected["iid"] == ":".join(f"{int(g, 16):x}" for g in groups)
+            if "mac" in expected:
+                shown = int(ipaddress.IPv6Address("::" + task.display))  # angezeigte Interface-ID
+                return shown == iid_int and expected["mac"] == ":".join(f"{b:02x}" for b in mac)
+            if task.ip2 is not None:  # SLAAC: Präfix aus dem Router Advertisement + Interface-ID
+                net = ipaddress.IPv6Network((task.ip2, 64))
+                slaac = ipaddress.IPv6Address(int(net.network_address) | iid_int)
+                return slaac in net and ipaddress.IPv6Address(expected["adresse"]) == slaac
+            return addr.is_link_local and ipaddress.IPv6Address(expected["adresse"]) == addr
         return False

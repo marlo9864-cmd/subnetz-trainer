@@ -29,9 +29,10 @@ class SubnettingTopic(Topic):
     default_kinds_by_difficulty = generator.DEFAULT_KINDS_BY_DIFFICULTY
     difficulty_help = "Leicht: /8, /16, /24–/30 · Mittel: /16–/30 · Schwer: /8–/30 inkl. Subnetting."
     prefix_answer_kinds = generator.KINDS_WITH_PREFIX_ANSWER
+    variants = generator.VARIANTS
 
-    def make(self, kind: str, difficulty: str, rng: random.Random) -> Task:
-        return generator.make_task(kind, difficulty, rng)
+    def make(self, kind: str, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        return generator.make_task(kind, difficulty, rng, variant)
 
     def solve(self, task: Task) -> Solution:
         return solver.solve(task)

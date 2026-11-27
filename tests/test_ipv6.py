@@ -102,7 +102,11 @@ def test_address_types_match_ipaddress():
             assert int(addr) >> 121 == 0x7E
         elif kind == "loopback":
             assert addr.is_loopback
-    assert address_type([0] * 7 + [1]) == "loopback" and address_type([0xFEC0] + [0] * 7) == "sonst"
+        elif kind == "sitelocal":
+            assert addr.is_site_local
+    # fec0::/10 (Site-Local, veraltet) ist ein eigener Typ mit eigener Antwortoption
+    assert address_type([0] * 7 + [1]) == "loopback" and address_type([0xFEC0] + [0] * 7) == "sitelocal"
+    assert address_type([0x1234] + [0] * 7) == "sonst"
 
 
 def test_eui64():

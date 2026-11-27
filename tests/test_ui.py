@@ -446,7 +446,8 @@ def test_long_display_uses_smaller_font_and_choices_fit():
     while page.view.task.kind != "typ":
         page.new_task(animate=False)
     pump(50)
-    assert len(page.view.choice_buttons) == 5 and all(b.isVisible() for b in page.view.choice_buttons.values())
+    # sechs Adresstypen inkl. Site-Local (veraltet) -> zwei Reihen à drei Knöpfe
+    assert len(page.view.choice_buttons) == 6 and all(b.isVisible() for b in page.view.choice_buttons.values())
     assert page.scroll.horizontalScrollBar().maximum() == 0, "Auswahlknöpfe breiter als das Fenster"
     config_mod.config.reset_kinds("ipv6")
     config_mod.config.topic = "subnetting"

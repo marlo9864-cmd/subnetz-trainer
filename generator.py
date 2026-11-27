@@ -49,12 +49,45 @@ DEFAULT_KINDS_BY_DIFFICULTY: dict[str, list[str]] = {
 # (der Spickzettel darf dort keine Zeile hervorheben)
 KINDS_WITH_PREFIX_ANSWER = {"cidr", "praefix_hosts"}
 
+# Unterkategorien: In welchem Oktett endet die Maske? (gilt für alle Typen mit IP + Präfix bzw. Maske)
+OCTET_VARIANTS: dict[str, tuple[str, str]] = {
+    "grenze": ("Oktettgrenze (/8, /16, /24)", "nur ganze Oktette, kein Teil-Oktett"),
+    "okt2": ("2. Oktett (/9–/15)", "Grenze mitten im 2. Oktett"),
+    "okt3": ("3. Oktett (/17–/23)", "Grenze mitten im 3. Oktett"),
+    "okt4": ("4. Oktett (/25–/30)", "Grenze mitten im 4. Oktett"),
+}
+OCTET_PREFIXES: dict[str, list[int]] = {
+    "grenze": [8, 16, 24],
+    "okt2": list(range(9, 16)),
+    "okt3": list(range(17, 24)),
+    "okt4": list(range(25, 31)),
+}
+OCTET_KINDS = ("netz", "broadcast", "bereich", "hosts", "maske", "cidr", "gleiches_netz")
+SUBNETTING_VARIANTS: dict[str, tuple[str, str]] = {
+    "anzahl": ("nach Anzahl Subnetze", "Netz in n gleich große Subnetze teilen"),
+    "hosts": ("nach Hosts pro Subnetz", "kleinste Subnetze für mindestens h Hosts"),
+}
+VARIANTS: dict[str, dict[str, tuple[str, str]]] = {
+    **{kind: OCTET_VARIANTS for kind in OCTET_KINDS},
+    "subnetting": SUBNETTING_VARIANTS,
+}
+
+
+def octet_variant(prefix: int) -> str:
+    """Unterkategorie einer Präfixlänge: Oktettgrenze oder das Oktett, in dem die Maske endet."""
+    return "grenze" if prefix % 8 == 0 else f"okt{prefix // 8 + 1}"
+
 
 # ----------------------------------------------------------------------------
 # Zufallshilfen
 # ----------------------------------------------------------------------------
 
-def _random_prefix(difficulty: str, rng: random.Random, lo: int = 8, hi: int = 30) -> int:
+def _random_prefix(difficulty: str, rng: random.Random, lo: int = 8, hi: int = 30, variant: str = "") -> int:
+    if variant in OCTET_PREFIXES:
+        # gewählte Unterkategorie hat Vorrang vor dem Zahlenbereich der Schwierigkeit
+        chosen = [p for p in OCTET_PREFIXES[variant] if lo <= p <= hi]
+        if chosen:
+            return rng.choice(chosen)
     if difficulty == "leicht":
         pool = [8, 16, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 30]
     elif difficulty == "mittel":
@@ -116,11 +149,11 @@ def _broadcast_hint(prefix: int) -> str:
 # Erzeugung der einzelnen Typen
 # ----------------------------------------------------------------------------
 
-def _make_netz(difficulty: str, rng: random.Random) -> Task:
-    prefix = _random_prefix(difficulty, rng)
+def _make_netz(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    prefix = _random_prefix(difficulty, rng, variant=variant)
     ip = _random_ip(rng, prefix)
     return Task(
-        kind="netz", difficulty=difficulty, title="Netzadresse bestimmen", show_bits=True,
+        kind="netz", variant=octet_variant(prefix), difficulty=difficulty, title="Netzadresse bestimmen", show_bits=True,
         question="In welchem Netz liegt diese Adresse? Gib die Netzadresse an.",
         ip=ip, prefix=prefix, display=f"{int_to_ip(ip)} /{prefix}",
         fields=[_ip_field("netz", "Netzadresse", network_address(ip, prefix))],
@@ -128,11 +161,11 @@ def _make_netz(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_broadcast(difficulty: str, rng: random.Random) -> Task:
-    prefix = _random_prefix(difficulty, rng)
+def _make_broadcast(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    prefix = _random_prefix(difficulty, rng, variant=variant)
     ip = _random_ip(rng, prefix)
     return Task(
-        kind="broadcast", difficulty=difficulty, title="Broadcast-Adresse bestimmen", show_bits=True,
+        kind="broadcast", variant=octet_variant(prefix), difficulty=difficulty, title="Broadcast-Adresse bestimmen", show_bits=True,
         question="Wie lautet die Broadcast-Adresse des Subnetzes, in dem diese Adresse liegt?",
         ip=ip, prefix=prefix, display=f"{int_to_ip(ip)} /{prefix}",
         fields=[_ip_field("broadcast", "Broadcast-Adresse", broadcast_address(ip, prefix))],
@@ -140,11 +173,11 @@ def _make_broadcast(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_bereich(difficulty: str, rng: random.Random) -> Task:
-    prefix = _random_prefix(difficulty, rng, hi=30)
+def _make_bereich(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    prefix = _random_prefix(difficulty, rng, hi=30, variant=variant)
     ip = _random_ip(rng, prefix)
     return Task(
-        kind="bereich", difficulty=difficulty, title="Host-Bereich bestimmen", show_bits=True,
+        kind="bereich", variant=octet_variant(prefix), difficulty=difficulty, title="Host-Bereich bestimmen", show_bits=True,
         question="Welche Adressen können in diesem Subnetz an Hosts vergeben werden?",
         ip=ip, prefix=prefix, display=f"{int_to_ip(ip)} /{prefix}",
         fields=[
@@ -156,12 +189,12 @@ def _make_bereich(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_hosts(difficulty: str, rng: random.Random) -> Task:
-    prefix = _random_prefix(difficulty, rng, lo=8, hi=30)
+def _make_hosts(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    prefix = _random_prefix(difficulty, rng, lo=8, hi=30, variant=variant)
     ip = _random_ip(rng, prefix)
     expected = str(usable_hosts(prefix))
     return Task(
-        kind="hosts", difficulty=difficulty, title="Nutzbare Hosts zählen", show_bits=True,
+        kind="hosts", variant=octet_variant(prefix), difficulty=difficulty, title="Nutzbare Hosts zählen", show_bits=True,
         question="Wie viele Hosts können in diesem Subnetz maximal adressiert werden?",
         ip=ip, prefix=prefix, display=f"{int_to_ip(ip)} /{prefix}",
         fields=[Field("hosts", "Nutzbare Hosts", placeholder_for("int", expected), "int", expected)],
@@ -169,8 +202,8 @@ def _make_hosts(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_maske(difficulty: str, rng: random.Random) -> Task:
-    prefix = _random_prefix(difficulty, rng, lo=8, hi=30)
+def _make_maske(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    prefix = _random_prefix(difficulty, rng, lo=8, hi=30, variant=variant)
     mask = mask_from_prefix(prefix)
     expected = int_to_ip(mask)
     if on_octet_boundary(prefix):
@@ -180,7 +213,7 @@ def _make_maske(difficulty: str, rng: random.Random) -> Task:
     else:
         hint = f"{prefix} Einsen von links. Volle Oktette = 255; das Teil-Oktett aus 128, 64, 32, … zusammensetzen."
     return Task(
-        kind="maske", difficulty=difficulty, title="Subnetzmaske ableiten",
+        kind="maske", variant=octet_variant(prefix), difficulty=difficulty, title="Subnetzmaske ableiten",
         question="Wie lautet die Subnetzmaske in Dezimalschreibweise?",
         ip=mask, prefix=prefix, display=f"/{prefix}",
         fields=[Field("maske", "Subnetzmaske", placeholder_for("mask", expected), "mask", expected, strict=True)],
@@ -189,11 +222,11 @@ def _make_maske(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_cidr(difficulty: str, rng: random.Random) -> Task:
-    prefix = _random_prefix(difficulty, rng, lo=8, hi=30)
+def _make_cidr(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    prefix = _random_prefix(difficulty, rng, lo=8, hi=30, variant=variant)
     mask = mask_from_prefix(prefix)
     return Task(
-        kind="cidr", difficulty=difficulty, title="Präfixlänge bestimmen",
+        kind="cidr", variant=octet_variant(prefix), difficulty=difficulty, title="Präfixlänge bestimmen",
         question="Welche Präfixlänge (CIDR-Schreibweise /n) gehört zu dieser Subnetzmaske?",
         ip=mask, prefix=prefix, display=int_to_ip(mask),
         fields=[Field("cidr", "Präfixlänge", placeholder_for("cidr", str(prefix)), "cidr", str(prefix))],
@@ -202,8 +235,10 @@ def _make_cidr(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_gleiches_netz(difficulty: str, rng: random.Random) -> Task:
-    prefix = _random_prefix(difficulty, rng, lo=16, hi=29)
+def _make_gleiches_netz(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    # ohne Vorgabe /16–/29; mit gewählter Unterkategorie auch das 2. Oktett (ab /9 – das Nachbarnetz
+    # bleibt trotzdem im selben ersten Oktett)
+    prefix = _random_prefix(difficulty, rng, lo=9 if variant else 16, hi=29, variant=variant)
     ip = _random_ip(rng, prefix)
     net = network_address(ip, prefix)
     size = block_size(prefix)
@@ -226,7 +261,7 @@ def _make_gleiches_netz(difficulty: str, rng: random.Random) -> Task:
         ip2 = other + rng.randint(1, size - 2)
         expected = "nein"
     return Task(
-        kind="gleiches_netz", difficulty=difficulty, title="Gleiches Subnetz?", show_bits=True,
+        kind="gleiches_netz", variant=octet_variant(prefix), difficulty=difficulty, title="Gleiches Subnetz?", show_bits=True,
         question="Liegen die beiden Adressen im selben Subnetz?",
         ip=ip, prefix=prefix, ip2=ip2,
         display=f"{int_to_ip(ip)}  ·  {int_to_ip(ip2)}",
@@ -237,7 +272,7 @@ def _make_gleiches_netz(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_praefix_hosts(difficulty: str, rng: random.Random) -> Task:
+def _make_praefix_hosts(difficulty: str, rng: random.Random, variant: str = "") -> Task:
     # Präfix höchstens /29, damit immer mindestens 3 Hosts verlangt werden
     # (bei 2 Hosts würde die RFC-3021-Ausnahme /31 die klassische Antwort /30 infrage stellen)
     if difficulty == "leicht":
@@ -265,7 +300,12 @@ def _make_praefix_hosts(difficulty: str, rng: random.Random) -> Task:
     )
 
 
-def _make_subnetting(difficulty: str, rng: random.Random) -> Task:
+def _make_subnetting(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    if not variant:
+        # ohne Vorgabe: bis „Mittel“ nach Anzahl Subnetze, bei „Schwer“ beide Arten
+        variant = rng.choice(["anzahl", "hosts"]) if difficulty == "schwer" else "anzahl"
+    if variant == "hosts":
+        return _make_subnetting_hosts(difficulty, rng)
     if difficulty == "leicht":
         prefix = 24
     elif difficulty == "mittel":
@@ -281,7 +321,7 @@ def _make_subnetting(difficulty: str, rng: random.Random) -> Task:
     size = block_size(new_prefix)
     sub_net = base + (k - 1) * size
     return Task(
-        kind="subnetting", difficulty=difficulty, title="Subnetze bilden", show_bits=True,
+        kind="subnetting", variant="anzahl", difficulty=difficulty, title="Subnetze bilden", show_bits=True,
         question=f"Das Netz soll in {count} gleich große Subnetze aufgeteilt werden. "
                  f"Bestimme den neuen Präfix sowie Netz- und Broadcast-Adresse von Subnetz Nr. {k} "
                  f"(das erste Subnetz ist Nr. 1).",
@@ -299,6 +339,47 @@ def _make_subnetting(difficulty: str, rng: random.Random) -> Task:
     )
 
 
+def _make_subnetting_hosts(difficulty: str, rng: random.Random) -> Task:
+    """Subnetting nach Hostbedarf: kleinstes Subnetz für mindestens h Hosts, daraus Präfix und Anzahl."""
+    if difficulty == "leicht":
+        prefix = 24
+        new_prefix = rng.randint(25, 29)
+    elif difficulty == "mittel":
+        prefix = rng.choice([16, 20, 24, 24])
+        new_prefix = rng.randint(prefix + 1, min(29, prefix + 8))
+    else:
+        prefix = rng.randint(16, 26)
+        new_prefix = rng.randint(prefix + 1, min(29, prefix + 10))
+    # höchstens /29, damit immer mindestens 3 Hosts verlangt werden (bei 2 wäre /31 nach RFC 3021 strittig)
+    hosts = rng.randint(usable_hosts(new_prefix + 1) + 1, usable_hosts(new_prefix))
+    count = 2 ** (new_prefix - prefix)
+    k = rng.randint(1, min(count, 64 if difficulty == "schwer" else 16))
+    ip = _random_ip(rng, prefix, avoid_edges=False)
+    base = network_address(ip, prefix)
+    size = block_size(new_prefix)
+    sub_net = base + (k - 1) * size
+    return Task(
+        kind="subnetting", variant="hosts", difficulty=difficulty, title="Subnetze nach Hostbedarf bilden",
+        show_bits=True,
+        question=f"Das Netz soll in möglichst kleine, gleich große Subnetze mit mindestens {hosts} Hosts je Subnetz "
+                 f"aufgeteilt werden. Bestimme den neuen Präfix, die Anzahl der Subnetze sowie Netz- und "
+                 f"Broadcast-Adresse von Subnetz Nr. {k} (das erste Subnetz ist Nr. 1).",
+        ip=base, prefix=prefix, hosts_needed=hosts, subnet_count=count, subnet_index=k,
+        display=f"{int_to_ip(base)} /{prefix}",
+        given=[("Hosts je Subnetz", f"mindestens {hosts}"), ("Gesuchtes Subnetz", f"Nr. {k}")],
+        fields=[
+            Field("cidr", "Neuer Präfix", placeholder_for("cidr", str(new_prefix)), "cidr", str(new_prefix)),
+            Field("anzahl", "Anzahl Subnetze", placeholder_for("int", str(count)), "int", str(count)),
+            _ip_field("netz", f"Netzadresse Subnetz {k}", sub_net),
+            _ip_field("broadcast", f"Broadcast Subnetz {k}", sub_net + size - 1),
+        ],
+        # keine Ziffern im Hinweis – er darf weder Präfix noch Anzahl verraten
+        hint="Zu den Hosts kommen Netz- und Broadcast-Adresse dazu; die nächste Zweierpotenz ergibt die Hostbits "
+             "und damit den neuen Präfix. Anzahl Subnetze = zwei hoch (neuer − alter Präfix). Subnetz Nr. k beginnt "
+             "bei Ausgangsnetz + (k − 1) × Größe.",
+    )
+
+
 _MAKERS = {
     "netz": _make_netz,
     "broadcast": _make_broadcast,
@@ -312,8 +393,12 @@ _MAKERS = {
 }
 
 
-def make_task(kind: str, difficulty: str, rng: random.Random) -> Task:
-    """Erzeugt eine Subnetting-Aufgabe des gewünschten Typs (Einstieg für die Themen-Registry)."""
+def make_task(kind: str, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    """Erzeugt eine Subnetting-Aufgabe des gewünschten Typs (Einstieg für die Themen-Registry).
+
+    ``variant``: gewählte Unterkategorie (siehe VARIANTS) oder "" = nach Schwierigkeit."""
+    if variant and variant in VARIANTS.get(kind, {}):
+        return _MAKERS[kind](difficulty, rng, variant)
     return _MAKERS[kind](difficulty, rng)
 
 
@@ -334,6 +419,6 @@ class TaskGenerator:
         self._last_kind = kind
         return _MAKERS[kind](difficulty, self.rng)
 
-    def generate_kind(self, kind: str, difficulty: str = "mittel") -> Task:
+    def generate_kind(self, kind: str, difficulty: str = "mittel", variant: str = "") -> Task:
         self._last_kind = kind
-        return _MAKERS[kind](difficulty, self.rng)
+        return make_task(kind, difficulty, self.rng, variant)

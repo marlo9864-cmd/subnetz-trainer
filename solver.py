@@ -495,6 +495,9 @@ def solve(task: "Task") -> Solution:
         ]
         return Solution(answers, f"Präfix /{p}, Maske {int_to_ip(mask_from_prefix(p))}", steps)
 
+    if kind == "subnetting" and task.hosts_needed is not None:
+        return _solve_subnetting_hosts(task, answers)
+
     if kind == "subnetting":
         count = task.subnet_count or 2
         k = task.subnet_index or 1
@@ -532,6 +535,47 @@ def solve(task: "Task") -> Solution:
         return Solution(answers, f"Subnetz {k}: {int_to_ip(sub_net)}/{new_prefix}", steps)
 
     raise ValueError(f"Unbekannter Aufgabentyp: {kind}")
+
+
+def _solve_subnetting_hosts(task: "Task", answers: dict[str, str]) -> Solution:
+    """Subnetting nach Hostbedarf: Hosts → Adressen → Hostbits → Präfix → Anzahl → Subnetz Nr. k."""
+    prefix = task.prefix
+    hosts = task.hosts_needed or 0
+    k = task.subnet_index or 1
+    new_prefix = prefix_for_hosts(hosts)
+    hb = 32 - new_prefix
+    size = block_size(new_prefix)
+    subnet_bits = new_prefix - prefix
+    count = 2 ** subnet_bits
+    base = network_address(task.ip, prefix)
+    sub_net = base + (k - 1) * size
+    sub_bc = sub_net + size - 1
+    io = (new_prefix - 1) // 8
+    step_oct = 2 ** ((io + 1) * 8 - new_prefix)
+    steps = [
+        Step("Adressen je Subnetz bestimmen",
+             f"{hosts} Hosts + 2 (Netz- und Broadcast-Adresse) = {mono(str(hosts + 2))} Adressen. "
+             f"Kleinste passende Zweierpotenz: 2<sup>{hb}</sup> = {mono(str(size))} "
+             f"(2<sup>{hb - 1}</sup> = {size // 2} wäre zu klein)."),
+        Step("Neuen Präfix berechnen",
+             f"{hb} {_plural(hb, 'Hostbit', 'Hostbits')} → 32 − {hb} = {mono('/' + str(new_prefix))}, "
+             f"Maske {mono(int_to_ip(mask_from_prefix(new_prefix)))} ({usable_hosts(new_prefix)} nutzbare Hosts).",
+             [BitRow("Alte Maske", mask_from_prefix(prefix), prefix, "mask", int_to_ip(mask_from_prefix(prefix))),
+              BitRow("Neue Maske", mask_from_prefix(new_prefix), new_prefix, "mask", int_to_ip(mask_from_prefix(new_prefix)))]),
+        Step("Anzahl der Subnetze",
+             f"Von /{prefix} bis /{new_prefix} kommen {subnet_bits} {_plural(subnet_bits, 'Subnetzbit', 'Subnetzbits')} dazu: "
+             f"2<sup>{subnet_bits}</sup> = {mono(str(count))} Subnetze. Im Oktett {io + 1} wächst die Netzadresse "
+             f"von Subnetz zu Subnetz um {mono(str(step_oct))}."),
+        Step(f"Subnetz Nr. {k} finden",
+             f"Start = Ausgangsnetz + ({k} − 1) × {size} Adressen = {mono(int_to_ip(base))} + {(k - 1) * size} "
+             f"= {mono(int_to_ip(sub_net))} (im Oktett {io + 1}: {octets(base)[io]} + {(k - 1) * step_oct} = {octets(sub_net)[io]})",
+             [BitRow("Ausgangsnetz", base, prefix, "ip", int_to_ip(base)),
+              BitRow(f"Subnetz {k}", sub_net, new_prefix, "result", int_to_ip(sub_net))]),
+        Step("Ergebnis",
+             f"/{new_prefix}, {count} Subnetze. Subnetz {k}: {mono(int_to_ip(sub_net) + '/' + str(new_prefix))}, "
+             f"Broadcast {mono(int_to_ip(sub_bc))}, Hosts {int_to_ip(sub_net + 1)} – {int_to_ip(sub_bc - 1)}."),
+    ]
+    return Solution(answers, f"/{new_prefix}, {count} Subnetze · Subnetz {k}: {int_to_ip(sub_net)}/{new_prefix}", steps)
 
 
 # ----------------------------------------------------------------------------
@@ -576,10 +620,22 @@ def verify_with_ipaddress(task: "Task") -> bool:
         ok = net.num_addresses - 2 >= (task.hosts_needed or 0) > bigger.num_addresses - 2
         ref = {"cidr": expected["cidr"] if ok else "?", "maske": str(net.netmask)}
     elif kind == "subnetting":
+        import itertools
+
         base = ipaddress.ip_network(f"{int_to_ip(task.ip)}/{task.prefix}", strict=False)
         new_prefix = int(expected["cidr"])
-        subnets = list(base.subnets(new_prefix=new_prefix))
-        sub = subnets[(task.subnet_index or 1) - 1]
-        ref = {"cidr": str(new_prefix), "netz": str(sub.network_address), "broadcast": str(sub.broadcast_address)}
+        count = 2 ** (new_prefix - base.prefixlen)
+        if task.hosts_needed is not None:
+            # kleinstes Subnetz mit genug Hosts: /neu reicht, /neu+1 nicht mehr
+            fits = ipaddress.ip_network(f"0.0.0.0/{new_prefix}").num_addresses - 2 >= task.hosts_needed
+            too_small = ipaddress.ip_network(f"0.0.0.0/{new_prefix + 1}").num_addresses - 2 < task.hosts_needed
+            ok = fits and too_small
+        else:
+            # kleinster Präfix mit mindestens der verlangten Anzahl Subnetze
+            wanted = task.subnet_count or 0
+            ok = count >= wanted > count // 2
+        sub = next(itertools.islice(base.subnets(new_prefix=new_prefix), (task.subnet_index or 1) - 1, None))
+        ref = {"cidr": str(new_prefix) if ok else "?", "anzahl": str(count),
+               "netz": str(sub.network_address), "broadcast": str(sub.broadcast_address)}
 
     return all(ref.get(key) == value for key, value in expected.items())
