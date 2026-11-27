@@ -1,7 +1,7 @@
-"""Thema „Zahlensysteme“: Binär, Dezimal, Hexadezimal und IPv4-Oktette ineinander umrechnen.
+"""Thema „Zahlensysteme“: Binär, Dezimal, Hexadezimal, Oktal und IPv4-Oktette ineinander umrechnen.
 
 Die Umrechnung ist Schritt für Schritt nachvollziehbar programmiert (Zweierpotenzen,
-Division mit Rest, Vierergruppen). Pythons eingebaute Umwandlung (int(), format())
+Division mit Rest, Vierer- bzw. Dreiergruppen). Pythons eingebaute Umwandlung (int(), format())
 dient ausschließlich der Kontrolle in :meth:`ZahlensystemeTopic.verify`.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ RANGES: dict[str, tuple[int, int]] = {
 # Oktettwerte, die sich für den Einstieg gut umrechnen lassen
 EASY_OCTETS = [0, 1, 2, 4, 8, 10, 16, 32, 64, 100, 128, 192, 200, 224, 240, 248, 252, 254, 255]
 
-BASE_NAMES = {2: "Binär · Basis 2", 10: "Dezimal · Basis 10", 16: "Hexadezimal · Basis 16"}
+BASE_NAMES = {2: "Binär · Basis 2", 8: "Oktal · Basis 8", 10: "Dezimal · Basis 10", 16: "Hexadezimal · Basis 16"}
 
 
 # ----------------------------------------------------------------------------
@@ -50,6 +50,24 @@ def to_hex(n: int) -> str:
         digits = HEX_DIGITS[n % 16] + digits
         n //= 16
     return digits
+
+
+def to_oct(n: int) -> str:
+    """Dezimal -> Oktal über fortlaufende Division durch 8."""
+    if n == 0:
+        return "0"
+    digits = ""
+    while n > 0:
+        digits = str(n % 8) + digits
+        n //= 8
+    return digits
+
+
+def oct_to_int(text: str) -> int:
+    value = 0
+    for ch in text:
+        value = value * 8 + int(ch)
+    return value
 
 
 def bin_to_int(bits: str) -> int:
@@ -154,6 +172,16 @@ def normalize_hex(text: str) -> str | None:
     return to_hex(hex_to_int(t))
 
 
+def normalize_oct(text: str) -> str | None:
+    """Oktalzahl, auch als „0o755“ oder mit führender Null „0755“ -> „755“."""
+    t = text.strip().lower().replace(" ", "")
+    if t.startswith("0o"):
+        t = t[2:]
+    if not t or any(c not in "01234567" for c in t):
+        return None
+    return to_oct(oct_to_int(t))
+
+
 def normalize_ipbin(text: str) -> str | None:
     t = text.strip().replace(" ", "")
     if "." in t:
@@ -180,7 +208,7 @@ class ZahlensystemeTopic(Topic):
     key = "zahlensysteme"
     title = "Zahlensysteme"
     short = "Zahlensysteme"
-    subtitle = "Binär, Dezimal und Hexadezimal sicher ineinander umrechnen."
+    subtitle = "Binär, Dezimal, Hexadezimal und Oktal sicher ineinander umrechnen."
     icon = "keyboard"
     kinds = {
         "dez_bin": ("Dezimal → Binär", "Zahl in Zweierpotenzen zerlegen"),
@@ -191,6 +219,10 @@ class ZahlensystemeTopic(Topic):
         "hex_bin": ("Hex → Binär", "Jede Ziffer wird 4 Bit"),
         "ip_bin": ("IPv4 → Binär", "Jedes Oktett in 8 Bit"),
         "bin_ip": ("Binär → IPv4", "8-Bit-Gruppen zurückrechnen"),
+        "dez_okt": ("Dezimal → Oktal", "Wiederholt durch 8 teilen"),
+        "okt_dez": ("Oktal → Dezimal", "Stellenwerte 1, 8, 64, 512"),
+        "bin_okt": ("Binär → Oktal", "Dreiergruppen"),
+        "okt_bin": ("Oktal → Binär", "Jede Ziffer wird 3 Bit"),
     }
     short_names = {
         "dez_bin": "Dez → Bin",
@@ -201,11 +233,16 @@ class ZahlensystemeTopic(Topic):
         "hex_bin": "Hex → Bin",
         "ip_bin": "IPv4 → Bin",
         "bin_ip": "Bin → IPv4",
+        "dez_okt": "Dez → Okt",
+        "okt_dez": "Okt → Dez",
+        "bin_okt": "Bin → Okt",
+        "okt_bin": "Okt → Bin",
     }
     default_kinds_by_difficulty = {
         "leicht": ["dez_bin", "bin_dez", "dez_hex", "hex_dez", "ip_bin"],
         "mittel": ["dez_bin", "bin_dez", "dez_hex", "hex_dez", "bin_hex", "hex_bin", "ip_bin", "bin_ip"],
-        "schwer": ["dez_bin", "bin_dez", "dez_hex", "hex_dez", "bin_hex", "hex_bin", "ip_bin", "bin_ip"],
+        "schwer": ["dez_bin", "bin_dez", "dez_hex", "hex_dez", "bin_hex", "hex_bin", "ip_bin", "bin_ip",
+                   "dez_okt", "okt_dez", "bin_okt", "okt_bin"],
     }
     difficulty_help = "Leicht: Zahlen bis 255 (8 Bit) · Mittel: bis 4095 (12 Bit) · Schwer: bis 65535 (16 Bit)."
 
@@ -320,6 +357,43 @@ class ZahlensystemeTopic(Topic):
         )
         task.given = [("Gegeben", "Binär · 4 × 8 Bit"), ("Gesucht", "IPv4 · vier Oktette dezimal")]
         return task
+
+    def _make_dez_okt(self, difficulty: str, rng: random.Random) -> Task:
+        n = self._number(difficulty, rng)
+        expected = to_oct(n)
+        return self._task(
+            "dez_okt", difficulty, "Wandle die Dezimalzahl in eine Oktalzahl um.", n, str(n), 10, 8,
+            Field("okt", "Oktal", placeholder_for("oct", expected), "oct", expected),
+            "Wiederholt durch 8 teilen und die Reste notieren (jeder Rest ist eine Ziffer 0–7). "
+            "Reste von unten nach oben lesen.",
+        )
+
+    def _make_okt_dez(self, difficulty: str, rng: random.Random) -> Task:
+        n = self._number(difficulty, rng)
+        return self._task(
+            "okt_dez", difficulty, "Wandle die Oktalzahl in eine Dezimalzahl um.", n, to_oct(n), 8, 10,
+            Field("dez", "Dezimal", placeholder_for("int", str(n)), "int", str(n)),
+            "Jede Ziffer mit ihrem Stellenwert multiplizieren – von rechts 8⁰, 8¹, 8², 8³ (Achterpotenzen) – und alles addieren.",
+        )
+
+    def _make_bin_okt(self, difficulty: str, rng: random.Random) -> Task:
+        n = self._number(difficulty, rng)
+        expected = to_oct(n)
+        # bewusst ungruppiert: das Bilden der Dreiergruppen ist Teil der Übung
+        return self._task(
+            "bin_okt", difficulty, "Wandle die Binärzahl in eine Oktalzahl um.", n, to_bin(n), 2, 8,
+            Field("okt", "Oktal", placeholder_for("oct", expected), "oct", expected),
+            "Von rechts in Dreiergruppen teilen; jede Gruppe ergibt einen Wert 0–7 und damit genau eine Oktalziffer.",
+        )
+
+    def _make_okt_bin(self, difficulty: str, rng: random.Random) -> Task:
+        n = self._number(difficulty, rng)
+        expected = to_bin(n)
+        return self._task(
+            "okt_bin", difficulty, "Wandle die Oktalzahl in eine Binärzahl um.", n, to_oct(n), 8, 2,
+            Field("bin", "Binär", placeholder_for("bin", expected), "bin", expected),
+            "Jede Oktalziffer einzeln in 3 Bit umwandeln (Stellenwerte 4, 2, 1) und die Gruppen aneinanderhängen.",
+        )
 
     # ------------------------------------------------------------------ Lösen
     def solve(self, task: Task) -> Solution:
@@ -512,6 +586,81 @@ class ZahlensystemeTopic(Topic):
         ]
         return Solution({"ip": dotted(ip)}, f"{dotted_bin(ip)} = {dotted(ip)}", steps)
 
+    def _solve_dez_okt(self, task: Task) -> Solution:
+        n = task.ip
+        oc = to_oct(n)
+        div_lines, m = [], n
+        while m > 0:
+            div_lines.append(f"{m} ÷ 8 = {m // 8} Rest <b>{m % 8}</b>")
+            m //= 8
+        check = " + ".join(f"{d} × {8 ** (len(oc) - 1 - i)}" for i, d in enumerate(oc))
+        steps = [
+            Step("Oktalziffern kennen",
+                 "Oktal hat 8 Ziffern: 0–7. Die Stellenwerte sind Achterpotenzen: von rechts 1, 8, 64, 512, 4096, 32768."),
+            Step("Wiederholt durch 8 teilen",
+                 "Der Rest jeder Division ist eine Oktalziffer:<br>" + "<br>".join(div_lines)),
+            Step("Reste von unten nach oben lesen", f"Ergebnis {mono(oc)}."),
+            Step("Kontrolle über die Stellenwerte", f"{check} = {n}."),
+            Step("Ergebnis", f"{sub(str(n), 10)} = {sub(mono(oc), 8)} – auch geschrieben als 0o{oc}."),
+        ]
+        return Solution({"okt": oc}, f"{n} = {oc} (oktal)", steps)
+
+    def _solve_okt_dez(self, task: Task) -> Solution:
+        n = task.ip
+        oc = to_oct(n)
+        place_values = [8 ** (len(oc) - 1 - i) for i in range(len(oc))]
+        products = [int(d) * p for d, p in zip(oc, place_values)]
+        steps = [
+            Step("Stellenwerte bestimmen",
+                 f"Von rechts nach links: 8<sup>0</sup> = 1, 8<sup>1</sup> = 8, 8<sup>2</sup> = 64, 8<sup>3</sup> = 512, "
+                 f"8<sup>4</sup> = 4096. Für {mono(oc)} gelten von links: {', '.join(map(str, place_values))}."),
+            Step("Multiplizieren", "<br>".join(f"{d} × {p} = {int(d) * p}" for d, p in zip(oc, place_values))),
+            Step("Addieren", f"{' + '.join(map(str, products))} = {mono(str(n))}"),
+            Step("Plausibilität prüfen",
+                 f"Alle Ziffern liegen zwischen 0 und 7; {len(oc)} Oktalstellen reichen bis {8 ** len(oc) - 1}."),
+            Step("Ergebnis", f"{sub(mono(oc), 8)} = {sub(mono(str(n)), 10)}"),
+        ]
+        return Solution({"dez": str(n)}, f"{oc} (oktal) = {n}", steps)
+
+    def _solve_bin_okt(self, task: Task) -> Solution:
+        n = task.ip
+        bits = to_bin(n)
+        grouped = group_bits(bits, 3)
+        groups = grouped.split(" ")
+        padded = len(groups) * 3 - len(bits)
+        oc = to_oct(n)
+        steps = [
+            Step("In Dreiergruppen teilen",
+                 f"{mono(bits)} von rechts beginnend in Gruppen zu je 3 Bit teilen"
+                 + (f"; die linke Gruppe mit {'einer Null' if padded == 1 else f'{padded} Nullen'} auffüllen" if padded else "")
+                 + f":<br>{mono(grouped)}"),
+            Step("Jede Gruppe als Zahl 0–7 lesen (Stellenwerte 4, 2, 1)",
+                 "<br>".join(f"{g} = {sum_eq(g)}" for g in groups)),
+            Step("Ziffern zusammensetzen", f"Die Werte in derselben Reihenfolge: {mono(oc)}."),
+            Step("Kontrolle über Dezimal", f"Binär {bit_sum_text(bits)} = {n}; oktal ebenfalls {n}."),
+            Step("Ergebnis", f"{sub(mono(grouped), 2)} = {sub(mono(oc), 8)}"),
+        ]
+        return Solution({"okt": oc}, f"{grouped} (binär) = {oc} (oktal)", steps)
+
+    def _solve_okt_bin(self, task: Task) -> Solution:
+        n = task.ip
+        oc = to_oct(n)
+        bits = to_bin(n)
+        triples = [to_bin(int(d)).zfill(3) for d in oc]
+        steps = [
+            Step("Jede Oktalziffer einzeln betrachten",
+                 f"{mono(oc)} besteht aus {len(oc)} {'Ziffer' if len(oc) == 1 else 'Ziffern'}: {', '.join(oc)}. "
+                 "Jede Ziffer wird zu genau 3 Bit."),
+            Step("Ziffer → 3 Bit (Stellenwerte 4, 2, 1)",
+                 "<br>".join(f"{d} = {bit_sum_text(t)} → {t}" for d, t in zip(oc, triples))),
+            Step("Gruppen aneinanderhängen",
+                 f"{mono(' '.join(triples))}"
+                 + (f" – führende Nullen dürfen entfallen: {mono(bits)}." if "".join(triples) != bits else ".")),
+            Step("Kontrolle über Dezimal", f"{bit_sum_text(bits)} = {n}, und {oc} oktal ist ebenfalls {n}."),
+            Step("Ergebnis", f"{sub(mono(oc), 8)} = {sub(mono(group_bits(bits, 3)), 2)}"),
+        ]
+        return Solution({"bin": bits}, f"{oc} (oktal) = {group_bits(bits, 3)} (binär)", steps)
+
     # ------------------------------------------------------------------ Kontrolle
     def verify(self, task: Task) -> bool:
         """Kontrolle mit Pythons eingebauter Umwandlung (int(), format())."""
@@ -528,6 +677,14 @@ class ZahlensystemeTopic(Topic):
             return expected == ".".join(format((n >> s) & 0xFF, "08b") for s in (24, 16, 8, 0))
         if kind == "bin_ip":
             return expected == ".".join(str((n >> s) & 0xFF) for s in (24, 16, 8, 0))
+        if kind == "dez_okt":
+            return int(task.display) == n and expected == format(n, "o")
+        if kind == "okt_dez":
+            return int(task.display, 8) == n and expected == str(n)
+        if kind == "bin_okt":
+            return int(task.display, 2) == n and expected == format(n, "o")
+        if kind == "okt_bin":
+            return int(task.display, 8) == n and expected == format(n, "b")
         return False
 
 
@@ -535,3 +692,4 @@ class ZahlensystemeTopic(Topic):
 register_field_kind("bin", "", [], lambda text, strict: normalize_bin(text))
 register_field_kind("hex", "", [], lambda text, strict: normalize_hex(text))
 register_field_kind("ipbin", "", [], lambda text, strict: normalize_ipbin(text))
+register_field_kind("oct", r"^[0-7oO ]{0,14}$", ["17", "755"], lambda text, strict: normalize_oct(text))  # auch „0o755“

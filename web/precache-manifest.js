@@ -1,6 +1,6 @@
 // Automatisch erzeugt von tools/build_web.py – nicht bearbeiten.
 self.__PRECACHE = {
-  version: "3ccfacb5d4bf",
+  version: "bda524fbf2d2",
   files: [
     "./",
     "./index.html",

@@ -96,6 +96,7 @@ function numberSystemsSheet(data) {
     ['Binär', '1011 0110', '0b10110110 · 10110110<sub>2</sub>'],
     ['Dezimal', '182', '182<sub>10</sub> (Alltag, ohne Zusatz)'],
     ['Hexadezimal', 'B6', '0xB6 · B6h · B6<sub>16</sub> · Groß-/Kleinschreibung egal'],
+    ['Oktal', '755', '0o755 · 755<sub>8</sub> · Ziffern 0–7, z. B. Unix-Rechte rwxr-xr-x'],
     ['IPv4', '192.168.1.10', '4 Oktette · je 8 Bit · binär 11000000.10101000.00000001.00001010'],
   ]) {
     notation.append(h('span', { class: 'k', text: name }), h('span', { class: 'mono', text: value }), h('span', { class: 'muted', html: alt, style: { overflowWrap: 'anywhere' } }));
@@ -109,6 +110,7 @@ function numberSystemsSheet(data) {
     ['Dezimal → Hex', 'Fortlaufend durch 16 teilen: 182 ÷ 16 = 11 Rest 6, 11 ÷ 16 = 0 Rest 11 → Reste von unten: 11 = B, 6 → <b>B6</b>.'],
     ['Hex → Dezimal', 'Jede Ziffer mal Stellenwert (1, 16, 256, 4096): B6 = 11 × 16 + 6 × 1 = <b>182</b>.'],
     ['Binär ↔ Hex', 'Von rechts in Vierergruppen teilen, jede Gruppe ist genau eine Hex-Ziffer: 1011 | 0110 → B | 6. Rückwärts jede Ziffer in 4 Bit schreiben. IPv4: jedes Oktett = 8 Bit = 2 Hex-Ziffern.'],
+    ['Oktal', 'Wie Hex, nur mit Basis 8: Dezimal → Oktal fortlaufend durch 8 teilen, Binär ↔ Oktal in Dreiergruppen: 493 = <b>755</b><sub>8</sub> = 111 101 101<sub>2</sub>.'],
   ]));
 
   const el = h('div', { class: 'page', style: { padding: 0 } }, h('div', { class: 'grid-2' }, hexTable, h('div', { class: 'page', style: { padding: 0 } }, placeCard, notationCard)), method);

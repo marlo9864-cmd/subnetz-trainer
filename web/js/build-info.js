@@ -1,10 +1,10 @@
 // Automatisch erzeugt von tools/build_web.py – nicht bearbeiten.
 export const BUILD = {
-  version: "3ccfacb5d4bf",
+  version: "bda524fbf2d2",
   appVersion: "1.0.0",
   pyodide: "314.0.7",
   sizes: {
-    "py/logic.zip": 53935,
+    "py/logic.zip": 55017,
     "vendor/pyodide/pyodide-lock.json": 119077,
     "vendor/pyodide/pyodide.asm.mjs": 1250346,
     "vendor/pyodide/pyodide.asm.wasm": 9598218,

@@ -11,6 +11,7 @@ function inputAttrs(kind) {
     case 'int':
     case 'cidr':
     case 'bin':
+    case 'oct':
       return { ...base, inputmode: 'numeric' };
     case 'ip':
     case 'mask':
