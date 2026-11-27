@@ -4,6 +4,19 @@ import { createTaskView } from '../taskview.js';
 
 const HISTORY_LIMIT = 50;
 
+// Rückmeldung nach einer falschen Antwort (gleicher Text wie ui/pages/practice.py)
+function wrongFeedback(tries, isChoice) {
+  const head = tries <= 1 ? 'Leider nicht richtig.' : `Leider nicht richtig (${tries}. Versuch).`;
+  const todo = isChoice ? 'Wähle eine andere Antwort' : 'Korrigiere die rot markierten Felder';
+  return `${head} ${todo} und prüfe erneut – oder lass dir die Lösung zeigen.`;
+}
+
+function sameAnswers(a, b) {
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
+
 export function createPracticePage(ctx) {
   const { meta, py, settings, stats, bus } = ctx;
   const page = h('section', { class: 'page', id: 'page-ueben' });
@@ -11,6 +24,8 @@ export function createPracticePage(ctx) {
   let task = null;
   let phase = 'answering'; // answering | wrong | done
   let recorded = false;
+  let tries = 0;        // Prüfversuche mit geänderter Antwort
+  let checked = null;   // Antworten der letzten Prüfung
   let started = performance.now();
   let sessionTotal = 0;
   let sessionOk = 0;
@@ -37,11 +52,10 @@ export function createPracticePage(ctx) {
   const btnBack = button('Zurück', { variant: 'ghost', iconName: 'arrow_left', onClick: goBack, cls: 'back-btn', title: 'Vorige Aufgabe (Alt + ←)' });
   const btnHint = button('Hinweis', { variant: 'ghost', iconName: 'lightbulb', onClick: () => view.showHint(), title: 'Taste H' });
   const btnSkip = button('Überspringen', { onClick: () => newTask() });
-  const btnRetry = button('Nochmal versuchen', { onClick: retry });
   const btnSolution = button('Lösung zeigen', { iconName: 'eye', onClick: () => showSolution({ reveal: true }) });
   const btnCheck = button('Prüfen', { variant: 'primary', iconName: 'check', onClick: onSubmit });
   const btnNext = button('Nächste Aufgabe', { variant: 'primary', iconName: 'arrow_right', onClick: () => newTask(), title: 'Alt + →' });
-  view.actions.append(btnBack, btnHint, h('span', { class: 'spacer' }), btnRetry, btnSolution, btnSkip, btnCheck, btnNext);
+  view.actions.append(btnBack, btnHint, h('span', { class: 'spacer' }), btnSolution, btnSkip, btnCheck, btnNext);
 
   // Lösungsweg
   const summary = h('span', { class: 'summary' });
@@ -80,25 +94,29 @@ export function createPracticePage(ctx) {
     entry.solutionShown = !solutionCard.hidden;
     entry.started = started;
     entry.feedback = view.feedbackState();
-    entry.lastCheck = view.lastCheck;
+    entry.marks = view.marks();
+    entry.tries = tries;
+    entry.checked = checked;
   }
 
   async function showEntry(entry, animate) {
     stopAuto();
     task = entry.task;
     recorded = entry.recorded;
+    tries = entry.tries || 0;
+    checked = entry.checked || null;
     started = entry.started || performance.now();
     view.setTask(entry.task, animate);
     view.setAnswers(entry.answers || {});
     solutionCard.hidden = true;
-    if ((entry.phase === 'wrong' || entry.phase === 'done') && entry.lastCheck) {
-      view.evaluate(entry.lastCheck, { doFlash: false }); // Färbung wiederherstellen, ohne Aufleuchten
-    }
+    // Markierung wie gespeichert – NICHT neu prüfen, sonst verriete eine halb fertige Korrektur
+    // schon vor dem Prüfen, ob sie stimmt
+    view.restoreMarks(entry.marks || {});
     if (entry.locked) view.setLocked(true);
     if (entry.feedback) view.showFeedback(entry.feedback.text, entry.feedback.ok);
     if (entry.solutionShown) await showSolution({});
     setPhase(entry.phase);
-    view.focusFirst();
+    if (entry.phase === 'wrong') view.focusFirstWrong(); else view.focusFirst();
     bus.emit('prefix', await py.cheatsheetPrefix(task));
     window.scrollTo({ top: 0 });
     updatePosition();
@@ -127,13 +145,15 @@ export function createPracticePage(ctx) {
     const answering = p === 'answering';
     const wrong = p === 'wrong';
     const done = p === 'done';
+    // Nach einer falschen Antwort bleibt alles bearbeitbar: „Erneut prüfen“ statt „Weiter“,
+    // Enter im Feld prüft erneut. Erst nach dem Lösen geht Enter zur nächsten Aufgabe.
     btnHint.hidden = !(answering || wrong);
-    btnSkip.hidden = !answering;
-    btnCheck.hidden = !answering;
-    btnRetry.hidden = !wrong;
+    btnSkip.hidden = !(answering || wrong);
+    btnCheck.hidden = !(answering || wrong);
+    btnCheck.lastChild.textContent = wrong ? 'Erneut prüfen' : 'Prüfen';
     btnSolution.hidden = !(wrong || (done && solutionCard.hidden));
-    btnNext.hidden = !(wrong || done);
-    if ((wrong || done) && !matchMedia('(pointer: coarse)').matches) btnNext.focus();
+    btnNext.hidden = !done;
+    if (done && !matchMedia('(pointer: coarse)').matches) btnNext.focus();
     updatePosition();
   }
 
@@ -153,11 +173,13 @@ export function createPracticePage(ctx) {
     busy = true;
     try {
       const t = await py.generate(settings.topic, settings.difficulty, settings.kinds);
-      history.push({ task: t, answers: {}, phase: 'answering', locked: false, recorded: false, solutionShown: false, started: performance.now(), feedback: null, lastCheck: null });
+      history.push({ task: t, answers: {}, phase: 'answering', locked: false, recorded: false, solutionShown: false, started: performance.now(), feedback: null, marks: {}, tries: 0, checked: null });
       if (history.length > HISTORY_LIMIT) history.shift();
       histIndex = history.length - 1;
       task = t;
       recorded = false;
+      tries = 0;
+      checked = null;
       started = performance.now();
       view.setTask(t, animate && settings.animations);
       solutionCard.hidden = true;
@@ -176,9 +198,14 @@ export function createPracticePage(ctx) {
     if (!view.allFilled()) { view.showFeedback('Bitte alle Felder ausfüllen.', null); return; }
     busy = true;
     try {
-      const result = await py.check(task, view.answers());
+      const answers = view.answers();
+      const result = await py.check(task, answers);
       const ok = view.evaluate(result);
-      if (!recorded) {
+      if (!sameAnswers(answers, checked)) { // unverändert erneut abschicken ist kein neuer Versuch
+        tries += 1;
+        checked = answers;
+      }
+      if (!recorded) { // Statistik: nur der erste Prüfversuch zählt
         stats.recordAttempt(task.kind, ok, 'uebung', task.difficulty, (performance.now() - started) / 1000);
         recorded = true;
         sessionTotal += 1;
@@ -187,24 +214,19 @@ export function createPracticePage(ctx) {
       }
       if (ok) {
         const solution = await py.solve(task);
-        view.showFeedback('Richtig! ' + solution.summary, true);
+        view.showFeedback((tries <= 1 ? 'Richtig! ' : `Richtig (${tries}. Versuch)! `) + solution.summary, true);
         view.setLocked(true);
         setPhase('done');
         if (settings.autoNext) autoTimer = setTimeout(() => newTask(), 1100);
       } else {
-        // Lösung NICHT automatisch zeigen – sonst wäre „Nochmal versuchen“ nur Abschreiben
-        view.showFeedback('Leider nicht richtig. Versuch es nochmal oder lass dir die Lösung zeigen.', false);
+        // Lösung NICHT automatisch zeigen – sonst wäre „Erneut prüfen“ nur Abschreiben
+        view.showFeedback(wrongFeedback(tries, view.isChoice), false);
         setPhase('wrong');
+        view.focusFirstWrong();
       }
     } finally {
       busy = false;
     }
-  }
-
-  function retry() {
-    stopAuto();
-    view.clearWrong();
-    setPhase('answering');
   }
 
   async function showSolution({ reveal = false }) {
@@ -212,7 +234,7 @@ export function createPracticePage(ctx) {
     stopAuto();
     const solution = await py.solve(task);
     if (reveal && !view.locked) {
-      view.reveal(solution.answers);
+      view.reveal(solution.answers, await py.check(task, view.answers()));
       view.showFeedback('Lösung eingetragen: ' + solution.summary, null);
     }
     summary.textContent = solution.summary;

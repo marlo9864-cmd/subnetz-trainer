@@ -75,6 +75,9 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
   });
 
   const isChoice = () => !!view.task && ['bool', 'choice'].includes(view.task.fields[0].kind);
+  const markable = () => (isChoice() ? view.choiceButtons : view.inputs);
+  const markOf = (elm) => (elm.classList.contains('ok') ? 'ok' : (elm.classList.contains('bad') ? 'bad' : ''));
+  const clearMark = (elm) => { if (markOf(elm)) setState(elm, ''); };
 
   function makeInput(fld) {
     const attrs = inputAttrs(fld.kind);
@@ -90,6 +93,7 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
       }
       lastValid = value;
       if (value !== input.value) input.value = value;
+      clearMark(input); // geändertes Feld verliert seine Grün/Rot-Markierung
     });
     return input;
   }
@@ -141,7 +145,11 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
       view.choiceKey = fld.key;
       for (const [value, label] of fld.choices) {
         const btn = h('button', { type: 'button', class: 'btn choice', text: label, dataset: { value } });
-        btn.addEventListener('click', () => { if (!view.locked) setChoice(value); });
+        btn.addEventListener('click', () => {
+          if (view.locked) return;
+          if (value !== view.chosen) for (const b of view.choiceButtons.values()) clearMark(b); // andere Option: alte Markierung weg
+          setChoice(value);
+        });
         view.choiceButtons.set(value, btn);
         choices.append(btn);
       }
@@ -182,7 +190,8 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
 
   view.allFilled = () => Object.values(view.answers()).every((v) => String(v).trim());
 
-  // Ergebnis der Prüfung aus Python ({ok, fields}) anzeigen
+  // Ergebnis der Prüfung aus Python ({ok, fields}) anzeigen. Bei Auswahl-Aufgaben wird nur die
+  // gewählte Option gefärbt und bleibt gewählt; die richtige zeigt erst „Lösung zeigen“ (reveal).
   view.evaluate = (result, { doFlash = true, mark = true } = {}) => {
     view.lastCheck = result;
     if (!mark) return result.ok;
@@ -191,18 +200,23 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
       const ok = !!result.fields[fld.key];
       if (['bool', 'choice'].includes(fld.kind)) {
         const chosen = answers[fld.key] || '';
-        for (const [value, btn] of view.choiceButtons) {
-          btn.classList.remove('checked');
-          if (value === chosen) setState(btn, ok ? 'ok' : 'bad');
-          else if (value === fld.expected && !ok) setState(btn, 'ok');
-          else setState(btn, '');
-        }
+        for (const [value, btn] of view.choiceButtons) setState(btn, value === chosen ? (ok ? 'ok' : 'bad') : '');
       } else {
         setState(view.inputs.get(fld.key), ok ? 'ok' : 'bad');
       }
     }
     if (doFlash) flash(el, result.ok);
     return result.ok;
+  };
+
+  // Grün/Rot je Feld bzw. Auswahlknopf – für den Verlauf (wird 1:1 wiederhergestellt, nicht neu geprüft)
+  view.marks = () => {
+    const out = {};
+    for (const [key, elm] of markable()) { const m = markOf(elm); if (m) out[key] = m; }
+    return out;
+  };
+  view.restoreMarks = (marks) => {
+    for (const [key, elm] of markable()) setState(elm, (marks && marks[key]) || '');
   };
 
   view.showFeedback = (text, ok) => {
@@ -214,37 +228,22 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
   view.hideFeedback = () => { feedback.hidden = true; };
   view.feedbackState = () => (feedback.hidden ? null : { text: feedback.textContent, ok: feedback.classList.contains('state-ok') ? true : (feedback.classList.contains('state-bad') ? false : null) });
 
-  // richtige Antworten in falsche/leere Felder eintragen
-  view.reveal = (expected) => {
+  // Lösung zeigen: falsche/leere Felder bekommen die richtige Antwort, alles wird grün. `result` ist
+  // eine frische Prüfung der aktuellen Eingaben (eine Korrektur nach der letzten Prüfung zählt mit).
+  // Bei Auswahl-Aufgaben wird die richtige Option grün, eine falsche Wahl bleibt rot.
+  view.reveal = (expected, result = null) => {
+    const answers = view.answers();
     for (const fld of view.task.fields) {
       if (['bool', 'choice'].includes(fld.kind)) {
-        for (const [value, btn] of view.choiceButtons) { btn.classList.remove('checked'); setState(btn, value === fld.expected ? 'ok' : ''); }
+        const chosen = answers[fld.key] || '';
+        for (const [value, btn] of view.choiceButtons) setState(btn, value === fld.expected ? 'ok' : (value === chosen ? 'bad' : ''));
         continue;
       }
       const input = view.inputs.get(fld.key);
-      const wasOk = view.lastCheck && view.lastCheck.fields[fld.key];
-      if (!wasOk) {
-        input.value = expected ? expected[fld.key] : fld.expected;
-        setState(input, 'ok');
-      }
+      if (!(result && result.fields[fld.key])) input.value = expected ? expected[fld.key] : fld.expected;
+      setState(input, 'ok');
     }
     view.setLocked(true);
-  };
-
-  view.clearWrong = () => {
-    for (const fld of view.task.fields) {
-      if (['bool', 'choice'].includes(fld.kind)) {
-        for (const btn of view.choiceButtons.values()) { btn.classList.remove('checked'); setState(btn, ''); }
-        view.chosen = '';
-        continue;
-      }
-      const input = view.inputs.get(fld.key);
-      const wasOk = view.lastCheck && view.lastCheck.fields[fld.key];
-      if (!wasOk) { input.value = ''; setState(input, ''); }
-    }
-    el.classList.remove('flash-ok', 'flash-bad');
-    feedback.hidden = true;
-    view.focusFirst();
   };
 
   view.setLocked = (locked) => {
@@ -265,6 +264,19 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
     if (isChoice()) { const first = view.choiceButtons.values().next().value; first && first.focus(); return; }
     const first = view.inputs.values().next().value;
     if (first) first.focus();
+  };
+
+  // nach einer falschen Antwort: Fokus auf das erste rot markierte Feld, Inhalt markiert (nichts gelöscht)
+  view.focusFirstWrong = ({ keyboard = false } = {}) => {
+    if (!keyboard && matchMedia('(pointer: coarse)').matches) return;
+    for (const elm of markable().values()) {
+      if (markOf(elm) === 'bad') {
+        elm.focus();
+        if (elm.tagName === 'INPUT') elm.select();
+        return;
+      }
+    }
+    view.focusFirst({ keyboard });
   };
 
   Object.defineProperty(view, 'isChoice', { get: isChoice });

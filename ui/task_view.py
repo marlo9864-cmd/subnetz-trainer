@@ -104,6 +104,7 @@ class TaskView(Card):
         self.choice_lay.setVerticalSpacing(10)
         self.choice_group = QButtonGroup(self)
         self.choice_group.setExclusive(True)
+        self.choice_group.buttonClicked.connect(self._choice_clicked)
         self.choice_buttons: dict[str, QPushButton] = {}  # Wert -> Button (nur die aktuell sichtbaren)
         self._choice_slots: list[QPushButton] = []
         self.choice_key = ""  # Feldschlüssel des aktuellen bool-Feldes
@@ -141,6 +142,8 @@ class TaskView(Card):
             lbl = label("", "FieldLabel")
             edit = IPLineEdit("int")
             edit.installEventFilter(self)
+            # nur Eingaben des Nutzers (nicht setText) nehmen die Grün/Rot-Markierung weg
+            edit.textEdited.connect(lambda _text, e=edit: self._field_edited(e))
             # kein returnPressed: QLineEdit reicht Enter ohnehin an keyPressEvent weiter,
             # ein zweiter Pfad würde die Auswertung doppelt auslösen
             row, col = divmod(i, FIELDS_PER_ROW)
@@ -273,8 +276,9 @@ class TaskView(Card):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            # Einziger Enter-Pfad: Eingabefelder und nicht-Default-Buttons reichen das
-            # Ereignis hierher weiter; der Default-Button („Nächste Aufgabe“) klickt sich selbst.
+            # Einziger Enter-Pfad: Eingabefelder und nicht-Default-Buttons reichen das Ereignis
+            # hierher weiter (auch nach einer falschen Antwort: Enter prüft erneut); nur der
+            # Default-Button („Nächste Aufgabe“ nach dem Lösen) klickt sich selbst.
             event.accept()
             self.submitted.emit()
             return
@@ -288,6 +292,18 @@ class TaskView(Card):
             next(iter(self.choice_buttons.values())).setFocus()
         elif self.fields:
             next(iter(self.fields.values())).setFocus()
+
+    def focus_first_wrong(self) -> None:
+        """Fokus auf das erste rot markierte Feld; sein Inhalt wird markiert, damit man direkt
+        überschreiben kann (gelöscht wird nichts)."""
+        widgets = self.choice_buttons if self.is_choice else self.fields
+        for widget in widgets.values():
+            if widget.property("state") == "bad":
+                widget.setFocus()
+                if isinstance(widget, QLineEdit):
+                    widget.selectAll()
+                return
+        self.focus_first()
 
     def show_hint(self) -> None:
         if self.task:
@@ -314,12 +330,12 @@ class TaskView(Card):
         """Prüft alle Felder und gibt (alles richtig, pro Feld) zurück.
 
         mark=False: keine Grün/Rot-Färbung (Prüfungsmodus – Auswertung erst am Ende).
+        Bei Auswahl-Aufgaben wird nur die gewählte Option gefärbt und bleibt gewählt; die
+        richtige Option zeigt erst „Lösung zeigen“ (:meth:`reveal`).
         """
         assert self.task is not None
         results: dict[str, bool] = {}
         given = self.answers()
-        if mark:
-            self._uncheck_choices()  # nur noch Richtig/Falsch-Färbung zeigen
         for fld in self.task.fields:
             ok = check_field(fld, given.get(fld.key, ""))
             results[fld.key] = ok
@@ -328,12 +344,7 @@ class TaskView(Card):
             if fld.kind in ("bool", "choice"):
                 chosen = given.get(fld.key, "")
                 for value, btn in self.choice_buttons.items():
-                    if value == chosen:
-                        set_state(btn, "ok" if ok else "bad")
-                    elif value == fld.expected and not ok:
-                        set_state(btn, "ok")
-                    else:
-                        set_state(btn, "")
+                    set_state(btn, ("ok" if ok else "bad") if value == chosen else "")
             else:
                 set_state(self.fields[fld.key], "ok" if ok else "bad")
         all_ok = all(results.values())
@@ -341,40 +352,52 @@ class TaskView(Card):
             self.flash(all_ok)
         return all_ok, results
 
+    def marks(self) -> dict[str, str]:
+        """Aktuelle Grün/Rot-Markierung je Feld bzw. je Auswahlknopf (für den Verlauf)."""
+        widgets = self.choice_buttons if self.is_choice else self.fields
+        return {key: w.property("state") for key, w in widgets.items() if w.property("state")}
+
+    def restore_marks(self, marks: dict[str, str]) -> None:
+        """Gespeicherte Markierung genau so wiederherstellen (ohne neu auszuwerten)."""
+        widgets = self.choice_buttons if self.is_choice else self.fields
+        for key, widget in widgets.items():
+            set_state(widget, marks.get(key, ""))
+
+    def _field_edited(self, edit: IPLineEdit) -> None:
+        if edit.property("state"):
+            set_state(edit, "")
+
+    def _choice_clicked(self, btn: QPushButton) -> None:
+        """Andere Option gewählt: die alte Markierung verschwindet."""
+        if self._locked:
+            return
+        for other in self.choice_buttons.values():
+            if other is not btn and other.property("state"):
+                set_state(other, "")
+
     def show_feedback(self, text: str, ok: bool | None) -> None:
         self.feedback_lbl.setText(text)
         set_state(self.feedback_lbl, "ok" if ok else ("bad" if ok is False else "accent"))
         self.feedback_lbl.setVisible(True)
 
     def reveal(self) -> None:
-        """Trägt die richtigen Antworten in falsche/leere Felder ein."""
+        """Zeigt die Lösung: falsche oder leere Felder bekommen die richtige Antwort, alles wird grün.
+
+        Bei Auswahl-Aufgaben wird die richtige Option grün, eine falsche Wahl bleibt rot.
+        """
         assert self.task is not None
+        given = self.answers()
         for fld in self.task.fields:
             if fld.kind in ("bool", "choice"):
+                chosen = given.get(fld.key, "")
                 for value, btn in self.choice_buttons.items():
-                    set_state(btn, "ok" if value == fld.expected else "")
+                    set_state(btn, "ok" if value == fld.expected else ("bad" if value == chosen else ""))
                 continue
             edit = self.fields[fld.key]
             if not check_field(fld, edit.text()):
                 edit.setText(fld.expected)
-                set_state(edit, "ok")
+            set_state(edit, "ok")
         self.set_locked(True)
-
-    def clear_wrong(self) -> None:
-        assert self.task is not None
-        self._uncheck_choices()
-        for fld in self.task.fields:
-            if fld.kind in ("bool", "choice"):
-                for btn in self.choice_buttons.values():
-                    set_state(btn, "")
-                continue
-            edit = self.fields[fld.key]
-            if not check_field(fld, edit.text()):
-                edit.clear()
-                set_state(edit, "")
-        self.reset_colors()
-        self.feedback_lbl.setVisible(False)
-        self.focus_first()
 
     def set_locked(self, locked: bool) -> None:
         self._locked = locked

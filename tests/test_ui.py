@@ -55,6 +55,134 @@ def fill_correct(view) -> None:
             view.fields[fld.key].setText(fld.expected)
 
 
+def wrong_text(fld) -> str:
+    """Gültig aussehende, aber falsche Eingabe für ein Textfeld."""
+    from solver import check_field
+    candidates = {"ip": ["1.2.3.4", "1.2.3.5"], "mask": ["255.0.0.0", "255.255.0.0"],
+                  "cidr": ["/31", "/30"]}.get(fld.kind, ["7", "8"])
+    return next(c for c in candidates if not check_field(fld, c))
+
+
+def test_wrong_answer_can_be_corrected_and_rechecked():
+    """Falsch → korrigieren → erneut prüfen → „Richtig (2. Versuch)“; die Statistik zählt den Fehlversuch."""
+    config_mod.config.animations = False
+    config_mod.config.auto_next = False
+    config_mod.config.topic = "subnetting"
+    config_mod.config.set_kinds("subnetting", ["bereich"])
+    win = make_window()
+    page, view = win.practice, win.practice.view
+    page.new_task(animate=False)
+    first, second = view.task.fields[0], view.task.fields[1]
+    fill_correct(view)
+    view.fields[first.key].setText(wrong_text(first))
+    before = len(win.stats.attempts)
+    page.on_submit()
+    edit = view.fields[first.key]
+    assert page._phase == "wrong" and not view.locked and not edit.isReadOnly()
+    assert view.feedback_lbl.text().startswith("Leider nicht richtig."), view.feedback_lbl.text()
+    assert page.btn_check.isVisible() and page.btn_check.text() == "Erneut prüfen"
+    assert not page.btn_next.isVisible() and not page.btn_next.isDefault()
+    assert edit.property("state") == "bad" and view.fields[second.key].property("state") == "ok"
+    assert win.focusWidget() is edit and edit.selectedText() == edit.text(), "Fokus nicht auf dem falschen Feld"
+    assert len(win.stats.attempts) == before + 1 and win.stats.attempts[-1]["ok"] is False
+    # Korrektur tippen: ersetzt den markierten Inhalt, die rote Markierung verschwindet
+    QTest.keyClicks(edit, first.expected)
+    assert edit.text() == first.expected and edit.property("state") == ""
+    assert view.fields[second.key].property("state") == "ok"
+    # Enter prüft erneut statt weiterzuspringen
+    task_before = view.task
+    QTest.keyClick(edit, Qt.Key.Key_Return)
+    pump(50)
+    assert view.task is task_before and view.locked
+    assert view.feedback_lbl.text().startswith("Richtig (2. Versuch)!"), view.feedback_lbl.text()
+    assert len(win.stats.attempts) == before + 1, "zweiter Prüfversuch wurde mitgezählt"
+    assert win.stats.attempts[-1]["ok"] is False
+    assert page.btn_next.isVisible() and page.btn_next.isDefault()
+    config_mod.config.reset_kinds("subnetting")
+    win.close()
+
+
+def test_unchanged_recheck_is_no_new_try():
+    config_mod.config.animations = False
+    config_mod.config.topic = "subnetting"
+    config_mod.config.set_kinds("subnetting", ["bereich"])
+    win = make_window()
+    page, view = win.practice, win.practice.view
+    page.new_task(animate=False)
+    first = view.task.fields[0]
+    fill_correct(view)
+    view.fields[first.key].setText(wrong_text(first))
+    page.on_submit()
+    page.on_submit()  # unverändert noch einmal
+    assert page._tries == 1 and view.feedback_lbl.text().startswith("Leider nicht richtig."), view.feedback_lbl.text()
+    view.fields[first.key].setText(first.expected)
+    page.on_submit()
+    assert view.feedback_lbl.text().startswith("Richtig (2. Versuch)!"), view.feedback_lbl.text()
+    config_mod.config.reset_kinds("subnetting")
+    win.close()
+
+
+def test_wrong_choice_marks_only_the_chosen_option():
+    config_mod.config.animations = False
+    config_mod.config.auto_next = False
+    config_mod.config.topic = "subnetting"
+    config_mod.config.set_kinds("subnetting", ["gleiches_netz"])
+    win = make_window()
+    page, view = win.practice, win.practice.view
+    page.new_task(animate=False)
+    expected = view.task.fields[0].expected
+    wrong = next(v for v in view.choice_buttons if v != expected)
+    view.choice_buttons[wrong].click()
+    page.on_submit()
+    assert page._phase == "wrong"
+    assert view.choice_buttons[wrong].property("state") == "bad" and view.choice_buttons[wrong].isChecked()
+    assert all(not b.property("state") for v, b in view.choice_buttons.items() if v != wrong), "richtige Option verraten"
+    assert all(b.isEnabled() for b in view.choice_buttons.values())
+    # andere Option wählen und erneut prüfen
+    view.choice_buttons[expected].click()
+    assert not view.choice_buttons[wrong].property("state")
+    page.on_submit()
+    assert view.locked and view.feedback_lbl.text().startswith("Richtig (2. Versuch)!"), view.feedback_lbl.text()
+    # erst „Lösung zeigen“ verrät die richtige Option; die falsche Wahl bleibt rot
+    page.new_task(animate=False)
+    expected = view.task.fields[0].expected
+    wrong = next(v for v in view.choice_buttons if v != expected)
+    view.choice_buttons[wrong].click()
+    page.on_submit()
+    page.show_solution(reveal=True)
+    assert view.choice_buttons[expected].property("state") == "ok"
+    assert view.choice_buttons[wrong].property("state") == "bad"
+    config_mod.config.reset_kinds("subnetting")
+    win.close()
+
+
+def test_history_restores_half_corrected_task():
+    config_mod.config.animations = False
+    config_mod.config.auto_next = False
+    config_mod.config.topic = "subnetting"
+    config_mod.config.set_kinds("subnetting", ["bereich"])
+    win = make_window()
+    page, view = win.practice, win.practice.view
+    page.new_task(animate=False)
+    first, second = view.task.fields[0], view.task.fields[1]
+    fill_correct(view)
+    view.fields[first.key].setText(wrong_text(first))
+    page.on_submit()                          # falsch
+    QTest.keyClicks(view.fields[first.key], "1")  # angefangene Korrektur, noch nicht geprüft
+    typed = view.fields[first.key].text()
+    task = view.task
+    page.new_task(animate=False)              # überspringen …
+    page.go_back()                            # … und zurück
+    assert view.task is task and page._phase == "wrong" and not view.locked
+    edit = view.fields[first.key]
+    assert edit.text() == typed and edit.property("state") == "", "halbe Korrektur falsch wiederhergestellt"
+    assert view.fields[second.key].property("state") == "ok"
+    assert page.btn_check.isVisible() and page.btn_check.text() == "Erneut prüfen"
+    assert view.feedback_lbl.text().startswith("Leider nicht richtig")
+    config_mod.config.reset_kinds("subnetting")
+    win.close()
+
+
 def test_enter_emits_once():
     config_mod.config.animations = False
     win = make_window()

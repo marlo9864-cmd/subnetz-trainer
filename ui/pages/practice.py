@@ -18,6 +18,13 @@ from ui.widgets import Badge, Card, Segmented, StepCard, fade_in, label, make_bu
 HISTORY_LIMIT = 50  # so viele Aufgaben lassen sich zurückblättern
 
 
+def wrong_feedback(tries: int, is_choice: bool) -> str:
+    """Rückmeldung nach einer falschen Antwort (gleicher Text wie in der Web-App)."""
+    head = "Leider nicht richtig." if tries <= 1 else f"Leider nicht richtig ({tries}. Versuch)."
+    todo = "Wähle eine andere Antwort" if is_choice else "Korrigiere die rot markierten Felder"
+    return f"{head} {todo} und prüfe erneut – oder lass dir die Lösung zeigen."
+
+
 @dataclass
 class HistoryEntry:
     """Eine Aufgabe im Verlauf samt Bearbeitungsstand, damit „Zurück“ alles wiederherstellen kann."""
@@ -30,6 +37,9 @@ class HistoryEntry:
     recorded: bool = False
     solution_shown: bool = False
     started: float = 0.0
+    marks: dict[str, str] = field(default_factory=dict)  # Grün/Rot je Feld, wie zuletzt angezeigt
+    tries: int = 0                                        # Prüfversuche mit geänderter Antwort
+    checked: dict[str, str] | None = None                 # Antworten der letzten Prüfung
 
 
 class PracticePage(BasePage):
@@ -43,6 +53,8 @@ class PracticePage(BasePage):
         self._recorded = False
         self._started = time.monotonic()
         self._phase = "answering"
+        self._tries = 0
+        self._checked: dict[str, str] | None = None
         self._session_total = 0
         self._session_ok = 0
         self.history: list[HistoryEntry] = []
@@ -79,8 +91,6 @@ class PracticePage(BasePage):
         self.btn_hint.clicked.connect(self.view.show_hint)
         self.btn_skip = make_button("Überspringen")
         self.btn_skip.clicked.connect(self.new_task)
-        self.btn_retry = make_button("Nochmal versuchen")
-        self.btn_retry.clicked.connect(self.retry)
         self.btn_solution = make_button("Lösung zeigen", "default", "eye")
         self.btn_solution.clicked.connect(lambda: self.show_solution(reveal=True))
         self.btn_check = make_button("Prüfen", "primary", "check")
@@ -91,7 +101,7 @@ class PracticePage(BasePage):
         self.view.actions.addWidget(self.btn_back)
         self.view.actions.addWidget(self.btn_hint)
         self.view.actions.addStretch()
-        for b in (self.btn_retry, self.btn_solution, self.btn_skip, self.btn_check, self.btn_next):
+        for b in (self.btn_solution, self.btn_skip, self.btn_check, self.btn_next):
             self.view.actions.addWidget(b)
 
         QShortcut(QKeySequence("Alt+Left"), self, activated=self.go_back,
@@ -154,6 +164,9 @@ class PracticePage(BasePage):
         entry.recorded = self._recorded
         entry.solution_shown = self.solution_card.isVisible()
         entry.started = self._started
+        entry.marks = self.view.marks()
+        entry.tries = self._tries
+        entry.checked = self._checked
         if self.view.feedback_lbl.isVisible():
             state = self.view.feedback_lbl.property("state")
             entry.feedback = (self.view.feedback_lbl.text(), True if state == "ok" else (False if state == "bad" else None))
@@ -166,8 +179,10 @@ class PracticePage(BasePage):
         self.task = entry.task
         self._recorded = entry.recorded
         self._started = entry.started or time.monotonic()
+        self._tries = entry.tries
+        self._checked = dict(entry.checked) if entry.checked is not None else None
         self.view.set_task(entry.task, animate=animate and config.animations)
-        # Antworten zurückschreiben
+        # Antworten zurückschreiben (setText/setChecked lösen keine Nutzer-Signale aus)
         if self.view.is_choice:
             value = entry.answers.get(self.view.choice_key, "")
             if value in self.view.choice_buttons:
@@ -176,8 +191,9 @@ class PracticePage(BasePage):
             for key, edit in self.view.fields.items():
                 edit.setText(entry.answers.get(key, ""))
         self.solution_card.setVisible(False)
-        if entry.phase in ("wrong", "done") and entry.answers and any(entry.answers.values()):
-            self.view.evaluate(flash=False)  # Färbung wiederherstellen, ohne Aufleuchten
+        # Markierung wie gespeichert – NICHT neu auswerten, sonst verriete eine halb fertige
+        # Korrektur schon vor dem Prüfen, ob sie stimmt
+        self.view.restore_marks(entry.marks)
         if entry.locked:
             self.view.set_locked(True)
         if entry.feedback:
@@ -185,7 +201,10 @@ class PracticePage(BasePage):
         if entry.solution_shown:
             self.show_solution()
         self._set_phase(entry.phase)
-        self.view.focus_first()
+        if entry.phase == "wrong":
+            self.view.focus_first_wrong()
+        else:
+            self.view.focus_first()
         self.prefix_changed.emit(entry.task.cheatsheet_prefix)
         self.scroll.verticalScrollBar().setValue(0)
         self._update_position()
@@ -216,14 +235,16 @@ class PracticePage(BasePage):
         answering = phase == "answering"
         wrong = phase == "wrong"
         done = phase == "done"
+        # Nach einer falschen Antwort bleibt alles bearbeitbar: „Erneut prüfen“ statt „Weiter“,
+        # Enter im Feld prüft erneut. Erst nach dem Lösen geht Enter zur nächsten Aufgabe.
         self.btn_hint.setVisible(answering or wrong)
-        self.btn_skip.setVisible(answering)
-        self.btn_check.setVisible(answering)
-        self.btn_retry.setVisible(wrong)
+        self.btn_skip.setVisible(answering or wrong)
+        self.btn_check.setVisible(answering or wrong)
+        self.btn_check.setText("Erneut prüfen" if wrong else "Prüfen")
         self.btn_solution.setVisible(wrong or (done and not self.solution_card.isVisible()))
-        self.btn_next.setVisible(wrong or done)
-        if wrong or done:
-            self.btn_next.setDefault(True)
+        self.btn_next.setVisible(done)
+        self.btn_next.setDefault(done)
+        if done:
             self.btn_next.setFocus()
         self._update_position()
 
@@ -242,6 +263,8 @@ class PracticePage(BasePage):
         self.hist_index = len(self.history) - 1
         self.task = task
         self._recorded = False
+        self._tries = 0
+        self._checked = None
         self._started = time.monotonic()
         self.view.set_task(task, animate=animate and config.animations)
         self.solution_card.setVisible(False)
@@ -258,28 +281,29 @@ class PracticePage(BasePage):
         if not self.view.all_filled():
             self.view.show_feedback("Bitte alle Felder ausfüllen.", None)
             return
+        answers = self.view.answers()
         ok, _ = self.view.evaluate()
-        if not self._recorded:
+        if answers != self._checked:  # unverändert erneut abschicken ist kein neuer Versuch
+            self._tries += 1
+            self._checked = answers
+        if not self._recorded:  # Statistik: nur der erste Prüfversuch zählt
             self.stats.record_attempt(self.task.kind, ok, "uebung", self.task.difficulty, time.monotonic() - self._started)
             self._recorded = True
             self._session_total += 1
             self._session_ok += int(ok)
             self.refresh_badges()
         if ok:
-            self.view.show_feedback("Richtig! " + registry.solve(self.task).summary, True)
+            head = "Richtig! " if self._tries <= 1 else f"Richtig ({self._tries}. Versuch)! "
+            self.view.show_feedback(head + registry.solve(self.task).summary, True)
             self.view.set_locked(True)
             self._set_phase("done")
             if config.auto_next:
                 self._auto_timer.start(1100)
         else:
-            # Lösung NICHT automatisch zeigen – sonst wäre „Nochmal versuchen“ nur Abschreiben
-            self.view.show_feedback("Leider nicht richtig. Versuch es nochmal oder lass dir die Lösung zeigen.", False)
+            # Lösung NICHT automatisch zeigen – sonst wäre „Erneut prüfen“ nur Abschreiben
+            self.view.show_feedback(wrong_feedback(self._tries, self.view.is_choice), False)
             self._set_phase("wrong")
-
-    def retry(self) -> None:
-        self._auto_timer.stop()
-        self.view.clear_wrong()
-        self._set_phase("answering")
+            self.view.focus_first_wrong()
 
     def show_solution(self, expand_first: bool = False, reveal: bool = False) -> None:
         if self.task is None:
