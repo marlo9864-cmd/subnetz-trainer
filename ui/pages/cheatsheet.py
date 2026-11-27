@@ -128,6 +128,15 @@ class SubnettingSheet(QWidget):
             ("Broadcast & Hosts", "Netz + 64 − 1 = <b>127</b> Broadcast; Hosts 65 – 126; 2<sup>6</sup> − 2 = 62 nutzbar."),
         ])
         grid.addWidget(method, 1, 0, 1, 2)
+        extra, extra_labels = _steps_card("target", "VLSM, Sammelroute, Adressart", [
+            ('VLSM-Reihenfolge', 'Bedarf absteigend sortieren (gleicher Bedarf alphabetisch), je Abteilung Hosts + 2 → nächste Zweierpotenz = Blockgröße, Blöcke lückenlos ab Netzanfang vergeben: A 100, B 50, C 20, D 10 in 192.168.10.0/24 → A <b>.0/25</b>, B <b>.128/26</b>, C <b>.192/27</b>, D <b>.224/28</b>.'),
+            ('Warum groß zuerst?', 'Große Blöcke zuerst halten jeden Block an seiner Grenze (Vielfaches seiner Größe) – klein zuerst gäbe Lücken oder Netze, die nicht auf ihrer Grenze liegen.'),
+            ('Sammelroute', 'Erstes und letztes Netz binär vergleichen, gleiche Bits von links zählen = Präfix: 192.168.4.0/24 – 192.168.7.0/24 → <b>192.168.4.0/22</b>.'),
+            ('Nicht ausgerichtet?', 'Liegen die Netze nicht auf einer Zweierpotenz-Grenze, enthält die kleinste Sammelroute zusätzliche Netze: 192.168.3.0 und 192.168.4.0 (/24) → 192.168.0.0/21 mit acht /24.'),
+            ('Adressart', 'Hostbits alle 0 = Netzadresse, alle 1 = Broadcast, sonst Hostadresse: 10.1.2.63/26 → Block 0–63 → <b>Broadcast</b>.'),
+        ])
+        grid.addWidget(extra, 2, 0, 1, 2)
+        self._method_labels += extra_labels
         lay.addLayout(grid)
         lay.addStretch()
 
@@ -348,7 +357,8 @@ class IPv6Sheet(QWidget):
         grid.addWidget(self._rules_card(), 1, 0)
         grid.addWidget(self._prefix_card(), 1, 1)
         grid.addWidget(self._types_card(), 2, 0, 1, 2)
-        grid.addWidget(self._compare_card(), 3, 0, 1, 2)
+        grid.addWidget(self._multicast_card(), 3, 0, 1, 2)
+        grid.addWidget(self._compare_card(), 4, 0, 1, 2)
         lay.addLayout(grid)
 
         method, self._method_labels = _steps_card("lightbulb", "Rezepte", [
@@ -358,9 +368,12 @@ class IPv6Sheet(QWidget):
             ("Netzpräfix", "/64 = vier Gruppen bleiben, Rest 0. /48 = drei Gruppen. /56 = drei Gruppen + die ersten zwei Hex-Ziffern der vierten. "
                            "Ergebnis kürzen und /Länge anhängen: 2001:db8:abcd:1234::/64."),
             ("Subnetze aus /48", "Die vierte Gruppe ist die Subnetz-ID (16 Bit = 65.536 Subnetze). Nummer in Hex eintragen: "
-                                 "Subnetz 17 → 2001:db8:1:<b>11</b>::/64."),
+                                 "Subnetz 17 → 2001:db8:1:<b>11</b>::/64. In /52 teilen: nur die erste Ziffer (Nr. 3 → "
+                                 ":<b>3</b>000::/52); /56: die ersten zwei Ziffern; /56 → /64: die letzten zwei."),
             ("EUI-64", "MAC halbieren, ff:fe einfügen, im ersten Byte das Bit mit Wert 2 kippen: 00:1a:2b:3c:4d:5e → "
                        "<b>021a:2bff:fe3c:4d5e</b> → Link-Local fe80::21a:2bff:fe3c:4d5e."),
+            ('Solicited-Node', 'Letzte 24 Bit (sechs Hex-Ziffern) an ff02::1:ff hängen: 2001:db8:acad:1:21a:2bff:fe3c:4d5e → <b>ff02::1:ff3c:4d5e</b>.'),
+            ('Erste und letzte Adresse', 'Erste = das Präfix selbst, letzte = alle Bits hinter /n auf 1: 2001:db8:a:40::/58 → 2001:db8:a:40:: bis <b>2001:db8:a:7f:ffff:ffff:ffff:ffff</b>.'),
         ])
         lay.addWidget(method)
         lay.addStretch()
@@ -408,6 +421,7 @@ class IPv6Sheet(QWidget):
             ("2000::/3", "Global Unicast", "erste Gruppe 2000–3fff · weltweit routbar (öffentlich)"),
             ("fe80::/10", "Link-Local", "fe80–febf · nur im eigenen Netzsegment, auf jeder Schnittstelle automatisch"),
             ("fc00::/7", "Unique Local (ULA)", "praktisch fd00::/8 · privat, nicht im Internet routbar"),
+            ("fec0::/10", "Site-Local (veraltet)", "fec0–feff · 2004 abgeschafft (RFC 3879) – heute Unique Local"),
             ("ff00::/8", "Multicast", "ff02::1 alle Knoten · ff02::2 alle Router · ff02::1:ff…/104 Solicited-Node"),
             ("::1/128", "Loopback", "der eigene Rechner (wie 127.0.0.1)"),
             ("::/128", "Unspezifiziert", "„noch keine Adresse“, z. B. beim Start"),
@@ -428,6 +442,25 @@ class IPv6Sheet(QWidget):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 self.types_table.setItem(r, col, item)
         card.body.addWidget(self.types_table)
+        return card
+
+    def _multicast_card(self) -> Card:
+        card = Card()
+        _card_head(card, "target", "Multicast: Scope und Solicited-Node")
+        card.body.addWidget(label("Aufbau: ff + Flags (3. Hex-Ziffer) + Scope (4. Hex-Ziffer) + Gruppen-ID, z. B. "
+                                  "ff<b>0</b><b>2</b>::1 – Flags 0 (fest vergeben), Scope 2.", "Muted", wrap=True))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(6)
+        for r, (code, name, desc) in enumerate([('1', 'Interface-Local', 'nur die eigene Schnittstelle'), ('2', 'Link-Local', 'eigenes Segment: ff02::1 alle Knoten, ff02::2 alle Router'), ('5', 'Site-Local', 'ganzer Standort: ff05::1:3 alle DHCPv6-Server'), ('8', 'Organization-Local', 'ganze Organisation, mehrere Standorte'), ('e', 'Global', 'weltweit: ff0e::101 NTP')]):
+            grid.addWidget(label(code, "Mono"), r, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(label(f"<b>{name}</b>", "Muted", wrap=True), r, 1, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(label(desc, "Faint", wrap=True), r, 2)
+        grid.setColumnStretch(2, 1)
+        card.body.addLayout(grid)
+        card.body.addWidget(label("Solicited-Node-Gruppe jeder Unicast-Adresse: ff02::1:ff + die letzten 24 Bit – "
+                                  "…:fe3c:4d5e → ff02::1:ff3c:4d5e. Neighbor Discovery fragt dort statt per Broadcast.",
+                                  "Faint", wrap=True))
         return card
 
     def _prefix_card(self) -> Card:

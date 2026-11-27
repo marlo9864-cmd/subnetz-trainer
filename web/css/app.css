@@ -250,7 +250,7 @@ select.input { font-family: var(--ui); background-image: linear-gradient(45deg, 
 .task .question { font-size: 16px; color: var(--text-muted); margin: 0; }
 .task .display {
   font-family: var(--mono); font-size: 34px; font-weight: 600; text-align: center; margin: 0; line-height: 1.25;
-  overflow-wrap: anywhere; word-break: break-all; user-select: text; -webkit-user-select: text;
+  overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; /* erst an Leerzeichen umbrechen, lange Adressen notfalls überall */
 }
 .task .display.small { font-size: 26px; }
 .task .display.tiny { font-size: 21px; }

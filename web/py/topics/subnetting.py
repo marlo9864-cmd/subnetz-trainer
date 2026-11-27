@@ -25,9 +25,13 @@ class SubnettingTopic(Topic):
         "gleiches_netz": "Gleiches Netz",
         "praefix_hosts": "Präfix f. Hosts",
         "subnetting": "Subnetting",
+        "vlsm": "VLSM",
+        "zusammenfassen": "Sammelroute",
+        "adressart": "Adressart",
     }
     default_kinds_by_difficulty = generator.DEFAULT_KINDS_BY_DIFFICULTY
-    difficulty_help = "Leicht: /8, /16, /24–/30 · Mittel: /16–/30 · Schwer: /8–/30 inkl. Subnetting."
+    difficulty_help = ("Leicht: /8, /16, /24–/30 · Mittel: /16–/30 · Schwer: /8–/30 inkl. Subnetting, VLSM, "
+                       "Sammelrouten und Adressart.")
     prefix_answer_kinds = generator.KINDS_WITH_PREFIX_ANSWER
     variants = generator.VARIANTS
 

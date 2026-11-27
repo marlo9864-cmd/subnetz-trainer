@@ -124,7 +124,8 @@ def test_generated_tasks_verified_and_solvable():
             assert check_field(fld, fld.expected), (task.kind, fld.expected)
             assert fld.placeholder.replace("z. B. ", "") != fld.expected
             if fld.kind == "ipv6":
-                assert not check_field(fld, full_form(int_to_groups(task.ip)))  # ungekürzt zählt beim Kürzen nicht
+                if task.kind == "kuerzen":  # ungekürzt zählt beim Kürzen nicht (sonst ist jede Schreibweise recht)
+                    assert not check_field(fld, full_form(int_to_groups(task.ip)))
                 assert check_field(fld, fld.expected.upper())
             if fld.kind == "ipv6_full":
                 assert check_field(fld, fld.expected.upper()) and not check_field(fld, task.display)

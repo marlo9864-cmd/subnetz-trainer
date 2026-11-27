@@ -17,6 +17,7 @@ from solver import (
     on_octet_boundary,
     prefix_for_hosts,
     usable_hosts,
+    vlsm_plan,
 )
 
 # Aufgabentypen: Schlüssel -> (Titel, Kurzbeschreibung für Einstellungen)
@@ -30,6 +31,9 @@ KINDS: dict[str, tuple[str, str]] = {
     "gleiches_netz": ("Gleiches Subnetz?", "Zwei IPs vergleichen"),
     "praefix_hosts": ("Präfix für Hosts", "Hostanzahl → kleinstes passendes Netz"),
     "subnetting": ("Subnetze bilden", "Netz in n Subnetze teilen"),
+    "vlsm": ("VLSM", "Netz nach Hostbedarf auf Abteilungen verteilen"),
+    "zusammenfassen": ("Netze zusammenfassen", "kleinste Sammelroute (Supernetting)"),
+    "adressart": ("Adressart erkennen", "Netz-, Broadcast- oder Hostadresse?"),
 }
 
 DIFFICULTIES: dict[str, str] = {
@@ -38,7 +42,7 @@ DIFFICULTIES: dict[str, str] = {
     "schwer": "Schwer",
 }
 
-# Welche Typen sind bei welcher Schwierigkeit standardmäßig sinnvoll
+# Welche Typen sind bei welcher Schwierigkeit standardmäßig sinnvoll (neue, schwierigere Typen erst ab „Schwer“)
 DEFAULT_KINDS_BY_DIFFICULTY: dict[str, list[str]] = {
     "leicht": ["netz", "broadcast", "bereich", "hosts", "maske", "cidr"],
     "mittel": ["netz", "broadcast", "bereich", "hosts", "maske", "cidr", "gleiches_netz", "praefix_hosts"],
@@ -47,7 +51,7 @@ DEFAULT_KINDS_BY_DIFFICULTY: dict[str, list[str]] = {
 
 # Aufgabentypen, bei denen der Präfix selbst die gesuchte Antwort ist
 # (der Spickzettel darf dort keine Zeile hervorheben)
-KINDS_WITH_PREFIX_ANSWER = {"cidr", "praefix_hosts"}
+KINDS_WITH_PREFIX_ANSWER = {"cidr", "praefix_hosts", "vlsm", "zusammenfassen"}
 
 # Unterkategorien: In welchem Oktett endet die Maske? (gilt für alle Typen mit IP + Präfix bzw. Maske)
 OCTET_VARIANTS: dict[str, tuple[str, str]] = {
@@ -380,6 +384,122 @@ def _make_subnetting_hosts(difficulty: str, rng: random.Random) -> Task:
     )
 
 
+def _make_vlsm(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    """VLSM: 3–4 Abteilungen mit Hostbedarf, Vergabe der Größe nach lückenlos ab Netzanfang."""
+    if difficulty == "leicht":
+        prefix, count = 24, 3
+    elif difficulty == "mittel":
+        prefix, count = rng.choice([24, 24, 23]), rng.choice([3, 4])
+    else:
+        prefix, count = rng.choice([22, 23, 24]), 4
+    capacity = block_size(prefix)
+    sizes: list[int] = []
+    for _ in range(100):  # Blockpräfixe absteigend groß, zusammen höchstens so groß wie das Netz
+        sizes = [rng.randint(prefix + 1, prefix + 2)]
+        while len(sizes) < count:
+            sizes.append(rng.randint(sizes[-1], min(29, sizes[-1] + 2)))
+        if sum(block_size(p) for p in sizes) <= capacity and sizes[-1] <= 29:
+            break
+    else:
+        sizes = [min(29, prefix + i + 1) for i in range(count)]
+    # Hostbedarf, für den genau dieser Block der kleinste passende ist (mindestens 3 Hosts, RFC 3021)
+    hosts = [rng.randint(usable_hosts(p + 1) + 1, usable_hosts(p)) for p in sizes]
+    if difficulty != "leicht" and rng.random() < 0.35:
+        same = [i for i in range(1, count) if sizes[i] == sizes[i - 1]]
+        if same:  # gleicher Bedarf -> alphabetische Reihenfolge entscheidet
+            i = rng.choice(same)
+            hosts[i] = hosts[i - 1]
+    names = ["A", "B", "C", "D"][:count]
+    rng.shuffle(hosts)  # Buchstaben nicht in Größenreihenfolge
+    demands = [[name, h] for name, h in zip(names, hosts)]
+    target = rng.choice(names)
+    base = network_address(_random_ip(rng, prefix, avoid_edges=False), prefix)
+    plan = {name: (p, net) for name, _, p, net in vlsm_plan(base, prefix, demands)}
+    p, net = plan[target]
+    return Task(
+        kind="vlsm", difficulty=difficulty, title="VLSM: Netz nach Bedarf aufteilen",
+        question=f"Das Netz wird per VLSM auf die Abteilungen verteilt: größter Hostbedarf zuerst (bei gleichem Bedarf "
+                 f"alphabetisch), jeweils das kleinste passende Subnetz, lückenlos ab dem Netzanfang. Bestimme Netzadresse, "
+                 f"Präfix und Broadcast von Abteilung {target}.",
+        ip=base, prefix=prefix, display=f"{int_to_ip(base)} /{prefix}",
+        given=[(f"Abteilung {name}", f"{h} Hosts") for name, h in demands],
+        fields=[
+            _ip_field("netz", f"Netzadresse {target}", net),
+            Field("cidr", f"Präfix {target}", placeholder_for("cidr", str(p)), "cidr", str(p)),
+            _ip_field("broadcast", f"Broadcast {target}", net + block_size(p) - 1),
+        ],
+        hint="Bedarf absteigend sortieren (gleicher Bedarf: alphabetisch). Je Abteilung: Hosts plus Netz- und "
+             "Broadcast-Adresse → nächste Zweierpotenz = Blockgröße. Die Blöcke der Reihe nach lückenlos ab "
+             "Netzanfang vergeben – jeder beginnt dort, wo der vorige endet.",
+        data={"demands": demands, "target": target},
+    )
+
+
+def _make_zusammenfassen(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    """Supernetting: 2–8 lückenlose Netze gleicher Größe -> kleinste gemeinsame Sammelroute."""
+    if difficulty == "leicht":
+        q, count, aligned = 24, rng.choice([2, 4]), True
+    elif difficulty == "mittel":
+        q, count, aligned = rng.choice([24, 24, 16, 26]), rng.randint(2, 8), rng.random() < 0.7
+    else:
+        q, count, aligned = rng.randint(18, 27), rng.randint(2, 8), rng.random() < 0.5
+    size = block_size(q)
+    region = network_address(_random_ip(rng, max(8, q - 4), avoid_edges=False), max(8, q - 4))  # 16 Netze Platz
+    if aligned:
+        count = 1 << (count - 1).bit_length()  # 2, 4 oder 8 Netze ab einer passenden Grenze
+        start_index = rng.randrange(0, 16, count)
+    else:
+        while True:  # absichtlich nicht ausgerichtet -> Sammelroute enthält zusätzliche Netze
+            start_index = rng.randint(0, 16 - count)
+            if count & (count - 1) or start_index % count:
+                break
+            count = rng.randint(2, 8)
+    first = region + start_index * size
+    last = first + (count - 1) * size
+    p = 32 - (first ^ last).bit_length()
+    summary = network_address(first, p)
+    nets = ", ".join(f"{int_to_ip(first + i * size)}/{q}" for i in range(count))
+    return Task(
+        kind="zusammenfassen", difficulty=difficulty, title="Netze zusammenfassen (Supernetting)",
+        question=f"Die {count} Netze {nets} sollen mit einer einzigen Route erreicht werden. Wie lautet die kleinste "
+                 f"Sammelroute, die alle enthält?",
+        ip=first, ip2=last, prefix=q, subnet_count=count,
+        display=f"{int_to_ip(first)} – {int_to_ip(last)}",
+        given=[("Netze", f"{count} × /{q}, lückenlos")],
+        fields=[
+            _ip_field("netz", "Netzadresse der Sammelroute", summary),
+            Field("cidr", "Präfix der Sammelroute", placeholder_for("cidr", str(p)), "cidr", str(p)),
+        ],
+        hint="Erstes und letztes Netz binär untereinanderschreiben und die gleichen Bits von links zählen – das ist "
+             "der Präfix. Netzadresse = gemeinsamer Teil, der Rest wird 0.",
+    )
+
+
+def _make_adressart(difficulty: str, rng: random.Random, variant: str = "") -> Task:
+    """Netz-, Broadcast- oder Hostadresse? Ohne Bit-Anzeige – die würde die Antwort verraten."""
+    prefix = _random_prefix(difficulty, rng, lo=24 if difficulty == "leicht" else 16, hi=30)
+    ip = _random_ip(rng, prefix)
+    net, size = network_address(ip, prefix), block_size(prefix)
+    answer = rng.choice(["netz", "broadcast", "host"])
+    if answer == "netz":
+        ip = net
+    elif answer == "broadcast":
+        ip = net + size - 1
+    elif difficulty != "leicht" and size >= 8 and rng.random() < 0.5:
+        # sieht „rund“ aus, ist aber eine Hostadresse (Netz bzw. Broadcast eines kleineren Subnetzes)
+        ip = net + size // 2 - rng.choice([0, 1])
+    return Task(
+        kind="adressart", difficulty=difficulty, title="Adressart erkennen",
+        question="Ist diese Adresse in ihrem Subnetz die Netzadresse, die Broadcast-Adresse oder eine Hostadresse?",
+        ip=ip, prefix=prefix, display=f"{int_to_ip(ip)} /{prefix}",
+        fields=[Field("art", "Adressart", "", "choice", answer,
+                      choices=[("netz", "Netzadresse"), ("broadcast", "Broadcast-Adresse"), ("host", "Hostadresse")])],
+        hint="Bestimme Netzadresse (alle Hostbits 0) und Broadcast (alle Hostbits 1) des Subnetzes. Ist die Adresse "
+             "keine von beiden, ist sie eine Hostadresse.",
+        show_bits=False,
+    )
+
+
 _MAKERS = {
     "netz": _make_netz,
     "broadcast": _make_broadcast,
@@ -390,6 +510,9 @@ _MAKERS = {
     "gleiches_netz": _make_gleiches_netz,
     "praefix_hosts": _make_praefix_hosts,
     "subnetting": _make_subnetting,
+    "vlsm": _make_vlsm,
+    "zusammenfassen": _make_zusammenfassen,
+    "adressart": _make_adressart,
 }
 
 

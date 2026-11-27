@@ -67,6 +67,8 @@ register_field_kind("mask", r"^[0-9./ ]{0,18}$", ["255.255.255.0", "255.255.0.0"
 register_field_kind("cidr", r"^/?[0-9]{0,2}$", ["24", "16"])
 register_field_kind("int", r"^[0-9. ]{0,14}$", ["254", "62"])  # bis "4.294.967.296"
 register_field_kind("bool", r"^.{0,8}$", [""])
+# Auswahl aus Field.choices (z. B. Adresstyp); Schlüssel klein, ohne Leerraum. Muss wie „bool“ das einzige Feld sein.
+register_field_kind("choice", r"^.{0,40}$", [""], lambda text, strict=False: text.strip().lower() or None)
 register_field_kind("bin", r"^[01bB ._]{0,40}$", ["1010", "11001"])            # auch "0b1010", "1011 0110"
 register_field_kind("hex", r"^[0-9a-fA-FxX$#hH ]{0,12}$", ["3F", "A0"])        # auch "0xB6", "B6h", "$B6"
 register_field_kind("ipbin", r"^[01. ]{0,40}$", ["11000000.10101000.00000001.00000001",
@@ -115,6 +117,9 @@ class Task:
     subnet_count: int | None = None
     subnet_index: int | None = None
     show_bits: bool = False  # 32-Bit-Darstellung von ip mit Netz-/Hostbits (prefix) anzeigen?
+    # weitere Angaben eines Themas (z. B. VLSM-Bedarf). Nur JSON-taugliche Werte: str, int < 2^53, bool,
+    # Listen (keine Tupel) und dicts mit Text-Schlüsseln – sonst ergibt der Weg über die Brücke etwas anderes
+    data: dict = field(default_factory=dict)
 
     @property
     def kind_title(self) -> str:

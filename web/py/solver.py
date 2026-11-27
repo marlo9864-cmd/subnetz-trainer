@@ -142,6 +142,32 @@ def prefix_for_hosts(hosts: int) -> int:
     return 32 - host_bits
 
 
+def vlsm_plan(base: int, prefix: int, demands: list) -> list[tuple[str, int, int, int]]:
+    """VLSM-Vergabe: größter Hostbedarf zuerst (gleicher Bedarf alphabetisch), jeweils das kleinste passende
+    Subnetz, lückenlos ab dem Netzanfang. Liefert (Name, Hosts, Präfix, Netzadresse) in Vergabe-Reihenfolge."""
+    cursor = network_address(base, prefix)
+    plan = []
+    for name, hosts in sorted(demands, key=lambda d: (-int(d[1]), str(d[0]))):
+        p = prefix_for_hosts(int(hosts))
+        plan.append((str(name), int(hosts), p, cursor))
+        cursor += block_size(p)
+    return plan
+
+
+def common_prefix_length(a: int, b: int) -> int:
+    """Anzahl gleicher Bits von links (32 = identisch)."""
+    return 32 - (a ^ b).bit_length()
+
+
+def address_kind(ip: int, prefix: int) -> str:
+    """„netz“, „broadcast“ oder „host“ – welche Rolle die Adresse in ihrem Subnetz hat."""
+    if ip == network_address(ip, prefix):
+        return "netz"
+    if ip == broadcast_address(ip, prefix):
+        return "broadcast"
+    return "host"
+
+
 def powers_of_two_sum(octet: int) -> str:
     """192 -> '128 + 64'"""
     parts = [str(1 << (7 - i)) for i, bit in enumerate(f"{octet:08b}") if bit == "1"]
@@ -534,7 +560,130 @@ def solve(task: "Task") -> Solution:
         ]
         return Solution(answers, f"Subnetz {k}: {int_to_ip(sub_net)}/{new_prefix}", steps)
 
+    if kind == "vlsm":
+        return _solve_vlsm(task, answers)
+    if kind == "zusammenfassen":
+        return _solve_zusammenfassen(task, answers)
+    if kind == "adressart":
+        return _solve_adressart(task, answers)
+
     raise ValueError(f"Unbekannter Aufgabentyp: {kind}")
+
+
+def _solve_vlsm(task: "Task", answers: dict[str, str]) -> Solution:
+    prefix = task.prefix
+    base = network_address(task.ip, prefix)
+    demands = task.data.get("demands", [])
+    target = task.data.get("target", "")
+    plan = vlsm_plan(base, prefix, demands)
+    order = " → ".join(f"{name} ({hosts})" for name, hosts, _, _ in plan)
+    same = sorted({h for _, h, _, _ in plan if sum(1 for _, h2, _, _ in plan if h2 == h) > 1})
+    tie = (f" Gleicher Bedarf ({', '.join(map(str, same))} Hosts): alphabetische Reihenfolge." if same else "")
+    blocks = "<br>".join(f"{name}: {hosts} + 2 = {hosts + 2} → {block_size(p)} Adressen = /{p}"
+                         for name, hosts, p, _ in plan)
+    total = sum(block_size(p) for _, _, p, _ in plan)
+    capacity = block_size(prefix)
+    free = capacity - total
+    lines = "<br>".join(f"{name}: {mono(int_to_ip(net) + '/' + str(p))} bis {int_to_ip(net + block_size(p) - 1)}"
+                        for name, _, p, net in plan)
+    name, hosts, p, net = next(entry for entry in plan if entry[0] == target)
+    bc = net + block_size(p) - 1
+    steps = [
+        Step("Bedarf sortieren", f"Größter Bedarf zuerst: {order}.{tie}"),
+        Step("Blockgröße je Abteilung",
+             f"Hosts + 2 (Netz- und Broadcast-Adresse), dann die nächste Zweierpotenz:<br>{blocks}"),
+        Step("Platz prüfen",
+             f"{' + '.join(str(block_size(p_)) for _, _, p_, _ in plan)} = {total} von {capacity} Adressen im "
+             f"/{prefix} – passt" + (f", {free} Adressen bleiben frei." if free else " genau.")),
+        Step("Lückenlos vergeben",
+             f"Jeder Block beginnt direkt hinter dem vorigen (große zuerst, dann liegen alle an ihren Grenzen):<br>{lines}"),
+        Step("Ergebnis",
+             f"Abteilung {name}: {mono(int_to_ip(net) + '/' + str(p))}, Broadcast {mono(int_to_ip(bc))}, "
+             f"Hosts {int_to_ip(net + 1)} – {int_to_ip(bc - 1)}."),
+    ]
+    return Solution(answers, f"{name}: {int_to_ip(net)}/{p}, Broadcast {int_to_ip(bc)}", steps)
+
+
+def _solve_zusammenfassen(task: "Task", answers: dict[str, str]) -> Solution:
+    q = task.prefix
+    count = task.subnet_count or 2
+    first = task.ip
+    last = task.ip2 if task.ip2 is not None else first
+    p = common_prefix_length(first, last)
+    summary_net = network_address(first, p)
+    covered = block_size(p) // block_size(q)
+    mask = mask_from_prefix(p)
+    io = min(p // 8, 3)
+    if covered == count:
+        scope = (f"Das /{p} umfasst genau {covered} × /{q} – genau die gegebenen Netze, nichts zusätzlich.")
+    else:
+        before = (first - summary_net) // block_size(q)
+        after = covered - count - before
+        extra = []
+        if before:
+            extra.append(f"{before} davor (ab {int_to_ip(summary_net)})")
+        if after:
+            extra.append(f"{after} dahinter (bis {int_to_ip(summary_net + block_size(p) - block_size(q))})")
+        if count & (count - 1):
+            why = f"{count} ist keine Zweierpotenz, deshalb passen {count} Netze nie genau in eine einzige Route."
+        else:
+            why = (f"Genau passen würden {count} Netze nur, wenn das erste an einer Grenze von {count} × /{q} "
+                   f"beginnen würde – hier liegen sie quer dazu.")
+        scope = (f"Das /{p} umfasst {covered} × /{q}, also {covered - count} Netze mehr als gegeben: "
+                 f"{' und '.join(extra)}. {why} Eine kleinere einzelne Route gibt es nicht; ohne Zusatznetze "
+                 f"bräuchte man mehrere Routen.")
+    steps = [
+        Step("Erstes und letztes Netz binär",
+             f"Es reicht, das erste ({mono(int_to_ip(first))}) und das letzte Netz ({mono(int_to_ip(last))}) zu "
+             f"vergleichen – alle anderen liegen dazwischen.",
+             [BitRow("Erstes Netz", first, q, "ip", int_to_ip(first)),
+              BitRow("Letztes Netz", last, q, "ip", int_to_ip(last))]),
+        Step("Gemeinsame Bits zählen",
+             f"Von links stimmen {mono(str(p))} Bit überein; das erste abweichende Bit ist Bit {p + 1} "
+             f"(Oktett {min(p // 8 + 1, 4)}). Daraus wird der Präfix der Sammelroute.",
+             [BitRow("Sammelmaske", mask, p, "mask", int_to_ip(mask))]),
+        Step("Sammelroute bilden",
+             f"Netzadresse = gemeinsamer Teil, alle Bits danach 0 → {mono(int_to_ip(summary_net) + '/' + str(p))} "
+             f"(Maske {int_to_ip(mask)}"
+             + (f"; im Oktett {io + 1}: {octets(first)[io]} → {octets(summary_net)[io]}" if octets(first)[io] != octets(summary_net)[io] else "")
+             + ").",
+             [BitRow("Sammelroute", summary_net, p, "result", int_to_ip(summary_net))]),
+        Step("Umfang prüfen", scope),
+        Step("Ergebnis", f"Sammelroute {mono(int_to_ip(summary_net) + '/' + str(p))}."),
+    ]
+    return Solution(answers, f"Sammelroute {int_to_ip(summary_net)}/{p}", steps)
+
+
+def _solve_adressart(task: "Task", answers: dict[str, str]) -> Solution:
+    ip, prefix = task.ip, task.prefix
+    net, bc = network_address(ip, prefix), broadcast_address(ip, prefix)
+    kind = address_kind(ip, prefix)
+    names = {"netz": "Netzadresse", "broadcast": "Broadcast-Adresse", "host": "Hostadresse"}
+    hb = 32 - prefix
+    if on_octet_boundary(prefix):
+        block_text = (f"/{prefix} endet an einer Oktettgrenze: Die Host-Oktette sind komplett 0 (Netz) "
+                      f"bzw. komplett 255 (Broadcast).")
+    else:
+        io = interesting_octet(prefix)
+        block_text = (f"Im interessanten Oktett {io + 1} beträgt die Blockgröße {octet_block_size(prefix)}: "
+                      f"{octets(ip)[io]} liegt im Block {octets(net)[io]} – {octets(bc)[io]}.")
+    reason = {
+        "netz": "Alle Hostbits sind 0 – die Adresse ist die Netzadresse selbst und darf keinem Gerät gehören.",
+        "broadcast": "Alle Hostbits sind 1 – die Adresse ist der Broadcast des Subnetzes und darf keinem Gerät gehören.",
+        "host": "Die Hostbits sind weder alle 0 noch alle 1 – eine normale Hostadresse, die ein Gerät bekommen darf.",
+    }[kind]
+    steps = [
+        Step("Hostbits bestimmen", f"/{prefix} → 32 − {prefix} = {mono(str(hb))} Hostbits."),
+        Step("Block finden", block_text),
+        Step("Netz und Broadcast des Subnetzes",
+             f"Netzadresse {mono(int_to_ip(net))}, Broadcast {mono(int_to_ip(bc))}.",
+             [BitRow("Adresse", ip, prefix, "ip", int_to_ip(ip)),
+              BitRow("Netzadresse", net, prefix, "result", int_to_ip(net)),
+              BitRow("Broadcast", bc, prefix, "result", int_to_ip(bc))]),
+        Step("Vergleichen", reason),
+        Step("Ergebnis", f"{mono(int_to_ip(ip) + '/' + str(prefix))} ist eine {names[kind]}."),
+    ]
+    return Solution(answers, names[kind], steps)
 
 
 def _solve_subnetting_hosts(task: "Task", answers: dict[str, str]) -> Solution:
@@ -637,5 +786,39 @@ def verify_with_ipaddress(task: "Task") -> bool:
         sub = next(itertools.islice(base.subnets(new_prefix=new_prefix), (task.subnet_index or 1) - 1, None))
         ref = {"cidr": str(new_prefix) if ok else "?", "anzahl": str(count),
                "netz": str(sub.network_address), "broadcast": str(sub.broadcast_address)}
+
+    elif kind == "vlsm":
+        base = ipaddress.ip_network(f"{int_to_ip(task.ip)}/{task.prefix}", strict=False)
+        cursor = int(base.network_address)
+        target = None
+        for name, hosts in sorted(task.data.get("demands", []), key=lambda d: (-int(d[1]), str(d[0]))):
+            p = 30  # kleinstes Netz, das genug Hosts fasst
+            while p > 0 and ipaddress.ip_network(f"0.0.0.0/{p}").num_addresses - 2 < int(hosts):
+                p -= 1
+            try:
+                net = ipaddress.ip_network((cursor, p))  # strict: muss an seiner Grenze liegen
+            except ValueError:
+                return False
+            if not net.subnet_of(base):
+                return False
+            if name == task.data.get("target"):
+                target = net
+            cursor = int(net.broadcast_address) + 1
+        if target is None:
+            return False
+        ref = {"netz": str(target.network_address), "cidr": str(target.prefixlen), "broadcast": str(target.broadcast_address)}
+    elif kind == "zusammenfassen":
+        q, count = task.prefix, task.subnet_count or 0
+        nets = [ipaddress.ip_network((task.ip + i * 2 ** (32 - q), q)) for i in range(count)]
+        if count < 2 or int(nets[-1].network_address) != task.ip2:
+            return False
+        summary = nets[0]
+        while not all(n.subnet_of(summary) for n in nets):
+            summary = summary.supernet()
+        ref = {"netz": str(summary.network_address), "cidr": str(summary.prefixlen)}
+    elif kind == "adressart":
+        net = ipaddress.ip_network(f"{int_to_ip(task.ip)}/{task.prefix}", strict=False)
+        addr = ipaddress.ip_address(int_to_ip(task.ip))
+        ref = {"art": "netz" if addr == net.network_address else ("broadcast" if addr == net.broadcast_address else "host")}
 
     return all(ref.get(key) == value for key, value in expected.items())

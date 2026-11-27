@@ -110,6 +110,12 @@ def _groups_text(n: int) -> str:
     return "eine volle Gruppe" if n == 1 else f"{n} volle Gruppen"
 
 
+def _bits16(value: int) -> str:
+    """16 Bit in Vierergruppen (eine pro Hex-Ziffer), z. B. 1011 1100 1111 1001."""
+    text = f"{value:016b}"
+    return " ".join(text[i:i + 4] for i in range(0, 16, 4))
+
+
 def iid_text(groups: list[int]) -> str:
     """Interface-ID (letzte vier Gruppen) ohne führende Nullen, ohne ::-Kürzung."""
     return ":".join(f"{g:x}" for g in groups[4:])
@@ -148,6 +154,39 @@ TYPES: dict[str, tuple[str, str, str]] = {
 }
 TYPE_CHOICES = [("gua", "Global Unicast"), ("linklocal", "Link-Local"), ("ula", "Unique Local"),
                 ("multicast", "Multicast"), ("loopback", "Loopback"), ("sitelocal", "Site-Local (veraltet)")]
+
+# Multicast-Scope = vierte Hex-Ziffer (RFC 4291): Code -> (Antwortschlüssel, Name, Reichweite)
+SCOPES: dict[int, tuple[str, str, str]] = {
+    0x1: ("interface_local", "Interface-Local", "nur die eigene Schnittstelle (Multicast-Loopback)"),
+    0x2: ("link_local", "Link-Local", "das eigene Netzsegment – Router leiten nicht weiter"),
+    0x5: ("site_local", "Site-Local", "der ganze Standort"),
+    0x8: ("org_local", "Organization-Local", "die ganze Organisation, auch über mehrere Standorte"),
+    0xE: ("global", "Global", "weltweit, also das Internet"),
+}
+SCOPE_CHOICES = [(key, name) for key, name, _ in SCOPES.values()]
+SCOPE_CODE = {key: code for code, (key, _, _) in SCOPES.items()}
+FLAG_TEXT = {
+    0x0: "0 = fest vergebene, bekannte Gruppe (well-known)",
+    0x1: "1 = T-Flag: vorübergehend vergebene Gruppe",
+    0x3: "3 = P- und T-Flag: aus einem Unicast-Präfix abgeleitete Gruppe (RFC 3306)",
+}
+WELL_KNOWN_GROUPS = {
+    (0xFF02, 1): "alle Knoten im Link", (0xFF02, 2): "alle Router im Link", (0xFF01, 1): "alle Knoten der Schnittstelle",
+    (0xFF05, 0x10003): "alle DHCPv6-Server am Standort", (0xFF02, 0xFB): "mDNS", (0xFF0E, 0x101): "NTP-Server weltweit",
+    (0xFF05, 2): "alle Router am Standort", (0xFF08, 0x10003): "DHCPv6-Server der Organisation",
+}
+SOLICITED_PREFIX = [0xFF02, 0, 0, 0, 0, 1, 0xFF00, 0]  # ff02::1:ff00:0/104
+
+
+def solicited_node(groups: list[int]) -> list[int]:
+    """Solicited-Node-Multicast-Adresse: ff02::1:ff + die letzten 24 Bit der Unicast-Adresse."""
+    return [0xFF02, 0, 0, 0, 0, 1, 0xFF00 | (groups[6] & 0xFF), groups[7]]
+
+
+def range_text(prefix: int) -> tuple[int, int]:
+    """(volle Gruppen, Bits in der angebrochenen Gruppe) einer Präfixlänge."""
+    return divmod(prefix, 16)
+
 
 # ----------------------------------------------------------------------------
 # Unterkategorien
@@ -338,16 +377,10 @@ def normalize_mac(text: str, strict: bool = False) -> str | None:
     return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
 
 
-def normalize_choice(text: str, strict: bool = False) -> str | None:
-    t = text.strip().lower()
-    return t or None
-
-
 register_field_kind("ipv6", r"^[0-9a-fA-F: ]{0,45}$", ["2001:db8::1", "fe80::1"], normalize_ipv6)
 register_field_kind("ipv6_full", r"^[0-9a-fA-F: ]{0,45}$", ["2001:0db8:0000:0000:0000:0000:0000:0001"], normalize_ipv6_full)
 register_field_kind("ipv6_prefix", r"^[0-9a-fA-F:/ ]{0,49}$", ["2001:db8::/32", "2001:db8:1::/48"], normalize_ipv6_prefix)
 register_field_kind("ipv6_iid", r"^[0-9a-fA-F: ]{0,25}$", ["1:2:3:4", "2aa:ff:fe11:2233"], normalize_iid)
-register_field_kind("choice", r"^.{0,40}$", [""], normalize_choice)
 register_field_kind("mac", r"^[0-9a-fA-F:.\- ]{0,17}$", ["00:1a:2b:3c:4d:5e", "02-00-5e-10-00-01"], normalize_mac)
 
 
@@ -370,6 +403,10 @@ class IPv6Topic(Topic):
         "subnetz": ("Subnetz bilden", "Subnetz Nr. k aus einem /48 oder /56"),
         "anzahl": ("Anzahl Subnetze", "2^(neuer − alter Präfix)"),
         "eui64": ("EUI-64 aus MAC", "Interface-ID, Link-Local, SLAAC, rückwärts"),
+        "solicited_node": ("Solicited-Node-Adresse", "ff02::1:ff + letzte 24 Bit"),
+        "mc_scope": ("Multicast-Scope", "Reichweite aus der 4. Hex-Ziffer"),
+        "bereich6": ("Erste und letzte Adresse", "Adressbereich eines Präfixes"),
+        "im_praefix": ("Liegt im Präfix?", "Adresse und Präfix vergleichen"),
     }
     short_names = {
         "kuerzen": "Kürzen",
@@ -380,11 +417,16 @@ class IPv6Topic(Topic):
         "subnetz": "Subnetz",
         "anzahl": "Anzahl",
         "eui64": "EUI-64",
+        "solicited_node": "Solicited-Node",
+        "mc_scope": "MC-Scope",
+        "bereich6": "Bereich",
+        "im_praefix": "Im Präfix?",
     }
     default_kinds_by_difficulty = {
         "leicht": ["kuerzen", "ausschreiben", "typ", "interface_id"],
         "mittel": ["kuerzen", "ausschreiben", "praefix", "interface_id", "typ", "subnetz", "anzahl"],
-        "schwer": ["kuerzen", "ausschreiben", "praefix", "interface_id", "typ", "subnetz", "anzahl", "eui64"],
+        "schwer": ["kuerzen", "ausschreiben", "praefix", "interface_id", "typ", "subnetz", "anzahl", "eui64",
+                   "solicited_node", "mc_scope", "bereich6", "im_praefix"],
     }
     difficulty_help = ("Leicht: eine Nullfolge, Präfix /64 · Mittel: einzelne Nullgruppen, /48–/64 · "
                        "Schwer: mehrere Nullfolgen (RFC-5952-Regeln), /32–/64, EUI-64.")
@@ -715,6 +757,103 @@ class IPv6Topic(Topic):
             given=[("Verfahren", "modifiziertes EUI-64"), ("Ergebnis", "64 Bit = 4 Gruppen")],
         )
 
+    def _make_solicited_node(self, difficulty: str, rng: random.Random) -> Task:
+        tail = [rng.randint(0, 0xFFFF) for _ in range(4)]
+        if difficulty == "leicht":  # klassische EUI-64-Interface-ID (…ff:fe…)
+            tail = eui64_groups([rng.randint(0, 0xFF) & 0xFC] + [rng.randint(0, 0xFF) for _ in range(5)])
+            head = [0x2001, 0x0DB8, rng.randint(1, 0xFFFF), rng.randint(0, 0xFF)]
+        elif difficulty == "mittel":
+            head = rng.choice([[0x2001, 0x0DB8, rng.randint(1, 0xFFFF), rng.randint(0, 0xFFFF)], [0xFE80, 0, 0, 0],
+                               [0xFD00 | rng.randint(0, 0xFF), rng.randint(0, 0xFFFF), rng.randint(0, 0xFFFF), 1]])
+        else:  # auch kurze Interface-IDs: die letzten 24 Bit beginnen dann mit Nullen (::1 -> ff02::1:ff00:1)
+            head = rng.choice([[0x2001, 0x0DB8, rng.randint(1, 0xFFFF), rng.randint(0, 0xFFFF)], [0xFE80, 0, 0, 0]])
+            if rng.random() < 0.5:
+                tail = [0, 0, rng.choice([0, rng.randint(1, 0xFF)]), rng.randint(1, 0xFFFF)]
+        groups = head + tail
+        expected = compress(solicited_node(groups))
+        return Task(
+            kind="solicited_node", difficulty=difficulty, title="Solicited-Node-Multicast-Adresse",
+            question="Welcher Solicited-Node-Multicast-Gruppe tritt eine Schnittstelle mit dieser Adresse bei?",
+            display=compress(groups), ip=groups_to_int(groups),
+            fields=[Field("adresse", "Solicited-Node-Adresse", placeholder_for("ipv6", expected), "ipv6", expected)],
+            hint="Feste Vorsilbe ff02::1:ff (das /104 ff02:0:0:0:0:1:ff00:0), dahinter kommen die letzten 24 Bit der "
+                 "Adresse – das sind ihre letzten sechs Hex-Ziffern.",
+            given=[("Vorsilbe", "ff02::1:ff00:0/104"), ("übernommen", "letzte 24 Bit")],
+        )
+
+    def _make_mc_scope(self, difficulty: str, rng: random.Random) -> Task:
+        if difficulty == "leicht":
+            groups = rng.choice([[0xFF02, 0, 0, 0, 0, 0, 0, 1], [0xFF02, 0, 0, 0, 0, 0, 0, 2], [0xFF01, 0, 0, 0, 0, 0, 0, 1],
+                                 [0xFF05, 0, 0, 0, 0, 0, 1, 3], [0xFF02, 0, 0, 0, 0, 0, 0, 0xFB], [0xFF0E, 0, 0, 0, 0, 0, 0, 0x101],
+                                 [0xFF05, 0, 0, 0, 0, 0, 0, 2], [0xFF08, 0, 0, 0, 0, 0, 1, 3]])
+        else:
+            scope = rng.choice(list(SCOPES))
+            flags = 0 if difficulty == "mittel" else rng.choice([0, 1, 3])
+            tail = rng.choice([[0, 0, 0, 0, 0, rng.randint(1, 0xFFFF)], [0, 0, 0, 0, rng.randint(1, 0xF), rng.randint(1, 0xFFFF)],
+                               [0, 0, 0, 1, 0xFF00 | rng.randint(0, 0xFF), rng.randint(0, 0xFFFF)]])
+            groups = [0xFF00 | (flags << 4) | scope, 0] + tail
+            if flags == 3:  # präfixbasiert (RFC 3306): ff3s:00LL:<64-Bit-Präfix>:<Gruppen-ID>
+                scope = max(scope, 2)
+                groups = [0xFF30 | scope, 0x0040, 0x2001, 0x0DB8, rng.randint(1, 0xFFFF), rng.randint(0, 0xFFFF),
+                          0, rng.randint(1, 0xFFFF)]
+        key = SCOPES[groups[0] & 0xF][0]
+        return Task(
+            kind="mc_scope", difficulty=difficulty, title="Multicast-Scope bestimmen",
+            question="Wie weit reicht diese Multicast-Adresse (Scope)?",
+            display=compress(groups), ip=groups_to_int(groups),
+            fields=[Field("scope", "Scope", "", "choice", key, choices=list(SCOPE_CHOICES))],
+            hint="ff am Anfang = Multicast. Die dritte Hex-Ziffer sind Flags, die vierte Hex-Ziffer ist der Scope – "
+                 "je größer die Ziffer, desto weiter reicht die Gruppe.",
+        )
+
+    @staticmethod
+    def _range_prefix(difficulty: str, rng: random.Random) -> int:
+        if difficulty == "leicht":
+            return rng.choice([48, 64])
+        if difficulty == "mittel":
+            return rng.choice([32, 48, 52, 56, 60, 64])
+        return rng.choice([p for p in range(41, 64) if p % 4] + [52, 56, 60])
+
+    def _make_bereich6(self, difficulty: str, rng: random.Random) -> Task:
+        prefix = self._range_prefix(difficulty, rng)
+        groups = [0x2001, 0x0DB8] + [rng.randint(1, 0xFFFF) for _ in range(6)]
+        net = network_of(groups, prefix)
+        last = int_to_groups(groups_to_int(net) | (ALL_128 >> prefix))
+        first_text, last_text = compress(net), compress(last)
+        return Task(
+            kind="bereich6", difficulty=difficulty, title="Erste und letzte Adresse eines Präfixes",
+            question="Welche Adressen umfasst dieses Präfix? Gib die erste und die letzte Adresse an.",
+            display=f"{compress(net)}/{prefix}", ip=groups_to_int(net), prefix=prefix,
+            fields=[Field("erste", "Erste Adresse", placeholder_for("ipv6", first_text), "ipv6", first_text),
+                    Field("letzte", "Letzte Adresse", placeholder_for("ipv6", last_text), "ipv6", last_text)],
+            hint="Erste Adresse = das Präfix selbst (alle Bits hinter /n sind 0). Letzte Adresse: alle Bits hinter /n "
+                 "auf 1 – volle Gruppen werden ffff, in der angebrochenen Gruppe nur die hinteren Bits der Ziffer.",
+        )
+
+    def _make_im_praefix(self, difficulty: str, rng: random.Random) -> Task:
+        prefix = self._range_prefix(difficulty, rng)
+        groups = [0x2001, 0x0DB8] + [rng.randint(1, 0xFFFF) for _ in range(6)]
+        net = groups_to_int(network_of(groups, prefix))
+        size = 1 << (128 - prefix)
+        inside = rng.random() < 0.5
+        if inside:
+            address = net + rng.randrange(size)
+        else:
+            # knapp daneben: Nachbarblock oder das letzte Präfix-Bit gekippt
+            neighbour = net + size if (net + 2 * size) < (1 << 128) and rng.random() < 0.5 else net - size
+            address = neighbour + rng.randrange(size)
+        expected = "ja" if inside else "nein"
+        return Task(
+            kind="im_praefix", difficulty=difficulty, title="Liegt die Adresse im Präfix?",
+            question="Gehört diese Adresse zum angegebenen Präfix?",
+            display=compress(int_to_groups(address)), ip=address, ip2=net, prefix=prefix,
+            fields=[Field("drin", "Im Präfix?", "", "bool", expected,
+                          choices=[("ja", "Ja, liegt im Präfix"), ("nein", "Nein, liegt außerhalb")])],
+            hint="Nur die ersten n Bit zählen: Adresse und Präfix bis zur Präfixlänge vergleichen – volle Gruppen direkt, "
+                 "in der angebrochenen Gruppe die Hex-Ziffer binär.",
+            given=[("Präfix", f"{compress(int_to_groups(net))}/{prefix}")],
+        )
+
     # ------------------------------------------------------------------ Lösungswege
     def solve(self, task: Task) -> Solution:
         return getattr(self, f"_solve_{task.kind}")(task)
@@ -984,6 +1123,98 @@ class IPv6Topic(Topic):
         ]
         return Solution({"mac": result}, result.upper(), steps)
 
+    def _solve_solicited_node(self, task: Task) -> Solution:
+        groups = int_to_groups(task.ip)
+        sn = solicited_node(groups)
+        last6 = f"{groups[6] & 0xFF:02x}{groups[7]:04x}"
+        result = compress(sn)
+        steps = [
+            Step("Wozu die Gruppe?",
+                 "Neighbor Discovery (Adressauflösung, Duplicate Address Detection) fragt nicht per Broadcast, sondern "
+                 "an die Solicited-Node-Gruppe: Sie erreicht nur Geräte, deren Adressen dieselben letzten 24 Bit haben."),
+            Step("Adresse ausschreiben", mono(full_form(groups))),
+            Step("Letzte 24 Bit nehmen",
+                 f"Die letzten sechs Hex-Ziffern: …{groups[6]:04x}:{groups[7]:04x} → {mono(last6[:2] + ':' + last6[2:])}."),
+            Step("An die Vorsilbe hängen",
+                 f"Vorsilbe ff02:0000:0000:0000:0000:0001:ff… + {last6}:<br>{mono(full_form(sn))}"),
+            Step("Kürzen", f"{mono(full_form(sn))} → {mono(result)}"),
+        ]
+        return Solution({"adresse": result}, result, steps)
+
+    def _solve_mc_scope(self, task: Task) -> Solution:
+        groups = int_to_groups(task.ip)
+        first = groups[0]
+        flags, code = (first >> 4) & 0xF, first & 0xF
+        key, name, reach = SCOPES[code]
+        table = " · ".join((f"<b>{c:x} {n}</b>" if c == code else f"{c:x} {n}") for c, (_, n, _) in SCOPES.items())
+        group_id = groups_to_int([0, 0, 0, 0] + groups[4:])
+        known = WELL_KNOWN_GROUPS.get((first, group_id))
+        steps = [
+            Step("Multicast erkennen", f"{mono(compress(groups))} beginnt mit ff → Multicast (ff00::/8)."),
+            Step("Flags: 3. Hex-Ziffer", FLAG_TEXT.get(flags, f"{flags:x} = {flags:04b}")),
+            Step("Scope: 4. Hex-Ziffer", f"Erste Gruppe {mono(f'{first:04x}')} → Scope-Ziffer {mono(f'{code:x}')}."),
+            Step("Scope zuordnen", table + " (4 = Admin-Local wird selten benutzt)."),
+            Step("Ergebnis", f"{mono(name)}: {reach}." + (f" Die Gruppe selbst: {known}." if known else "")),
+        ]
+        return Solution({"scope": key}, name, steps)
+
+    def _solve_bereich6(self, task: Task) -> Solution:
+        net = int_to_groups(task.ip)
+        prefix = task.prefix
+        full, bits = range_text(prefix)
+        last = int_to_groups(task.ip | (ALL_128 >> prefix))
+        first_text, last_text = compress(net), compress(last)
+        if bits:
+            g, g_last = net[full], last[full]
+            partial = (f"Gruppe {full + 1}: die ersten {bits} Bit bleiben, die übrigen {16 - bits} werden 1 – "
+                       f"{mono(f'{g:04x}')} = {_bits16(g)} → {_bits16(g_last)} = {mono(f'{g_last:04x}')}.")
+        else:
+            partial = f"Die Grenze liegt genau zwischen Gruppe {full} und {full + 1} – keine angebrochene Gruppe."
+        count = 128 - prefix
+        steps = [
+            Step("Präfixlänge zerlegen",
+                 f"/{prefix} = {_groups_text(full)}" + (f" + {bits} Bit der nächsten Gruppe." if bits else ".")
+                 + f" Dahinter folgen {count} Hostbits."),
+            Step("Erste Adresse", f"Alle Bits hinter /{prefix} sind 0 – das ist das Präfix selbst: {mono(first_text)}"),
+            Step("Angebrochene Gruppe", partial),
+            Step("Restliche Gruppen auf ffff",
+                 f"Alle Gruppen danach werden ffff:<br>{mono(full_form(last))}"),
+            Step("Ergebnis",
+                 f"{mono(first_text)} bis {mono(last_text)} – 2<sup>{count}</sup> Adressen."),
+        ]
+        return Solution({"erste": first_text, "letzte": last_text}, f"{first_text} – {last_text}", steps)
+
+    def _solve_im_praefix(self, task: Task) -> Solution:
+        address, net_int, prefix = task.ip, task.ip2 or 0, task.prefix
+        a, n = int_to_groups(address), int_to_groups(net_int)
+        full, bits = range_text(prefix)
+        inside = (address ^ net_int) >> (128 - prefix) == 0 if prefix else True
+        differing = next((i for i in range(full) if a[i] != n[i]), None)
+        if differing is not None:
+            groups_text = f"Gruppe {differing + 1} unterscheidet sich schon: {a[differing]:04x} ≠ {n[differing]:04x}."
+        else:
+            groups_text = ("Keine volle Gruppe zu vergleichen." if not full else
+                           ("Die erste Gruppe stimmt überein." if full == 1 else f"Die ersten {full} Gruppen stimmen überein."))
+        if bits:
+            mask = (0xFFFF << (16 - bits)) & 0xFFFF
+            partial = (f"Gruppe {full + 1}, die ersten {bits} Bit: Adresse {_bits16(a[full])}, Präfix {_bits16(n[full])} → "
+                       f"{'gleich' if (a[full] & mask) == (n[full] & mask) else 'verschieden'} "
+                       f"({(a[full] & mask) >> (16 - bits):0{bits}b} gegen {(n[full] & mask) >> (16 - bits):0{bits}b}).")
+        else:
+            partial = "Keine angebrochene Gruppe – die Grenze liegt genau zwischen zwei Gruppen."
+        last = compress(int_to_groups(net_int | (ALL_128 >> prefix)))
+        steps = [
+            Step("Präfixlänge zerlegen",
+                 f"/{prefix} = {_groups_text(full)}" + (f" + {bits} Bit der nächsten Gruppe." if bits else ".")),
+            Step("Beide ausschreiben", f"Adresse: {mono(full_form(a))}<br>Präfix: {mono(full_form(n))}"),
+            Step("Volle Gruppen vergleichen", groups_text),
+            Step("Angebrochene Gruppe vergleichen", partial),
+            Step("Ergebnis",
+                 (f"{mono('Ja')} – die Adresse liegt im Bereich {compress(n)} bis {last}." if inside
+                  else f"{mono('Nein')} – das Präfix reicht nur von {compress(n)} bis {last}.")),
+        ]
+        return Solution({"drin": "ja" if inside else "nein"}, "Im Präfix: " + ("Ja" if inside else "Nein"), steps)
+
     # ------------------------------------------------------------------ Kontrolle
     def verify(self, task: Task) -> bool:
         import ipaddress
@@ -1021,6 +1252,20 @@ class IPv6Topic(Topic):
             return sub.subnet_of(base) and expected["praefix"] == f"{sub.network_address.compressed}/{new}"
         if kind == "anzahl":
             return int(expected["anzahl"]) == 2 ** ((task.subnet_count or 0) - task.prefix)
+        if kind == "solicited_node":
+            addr = ipaddress.IPv6Address(task.ip)
+            group = ipaddress.IPv6Address(int(ipaddress.IPv6Address("ff02::1:ff00:0")) | (int(addr) & 0xFFFFFF))
+            return group.is_multicast and ipaddress.IPv6Address(expected["adresse"]) == group
+        if kind == "mc_scope":
+            addr = ipaddress.IPv6Address(task.ip)
+            return addr.is_multicast and (int(addr) >> 112) & 0xF == SCOPE_CODE.get(expected["scope"], -1)
+        if kind == "bereich6":
+            net = ipaddress.IPv6Network((task.ip, task.prefix))  # strict: das Präfix hat keine Hostbits
+            return (ipaddress.IPv6Address(expected["erste"]) == net.network_address
+                    and ipaddress.IPv6Address(expected["letzte"]) == net.broadcast_address)
+        if kind == "im_praefix":
+            net = ipaddress.IPv6Network((task.ip2 or 0, task.prefix))
+            return (ipaddress.IPv6Address(task.ip) in net) == (expected["drin"] == "ja")
         if kind == "eui64":
             mac = [(task.ip >> (8 * (5 - i))) & 0xFF for i in range(6)]
             octets = [mac[0] ^ 0x02] + mac[1:3] + [0xFF, 0xFE] + mac[3:]
