@@ -1,6 +1,8 @@
 // Seite „Üben“: Thema wählen, Aufgabe lösen, Hinweis, Lösungsweg in Schritt-Karten, Verlauf vor/zurück.
-import { h, clear, card, badge, button, segmented, stepCard, fadeIn, setState } from '../ui.js';
+import { h, clear, card, badge, button, segmented, stepCard, fadeIn, setState, icon } from '../ui.js';
 import { createTaskView } from '../taskview.js';
+import { openKindSheet, selectionSummary, focusText } from '../kindpicker.js';
+import { cleanVariants, selectionContains } from '../store.js';
 
 const HISTORY_LIMIT = 50;
 
@@ -34,19 +36,29 @@ export function createPracticePage(ctx) {
   let autoTimer = null;
   let busy = false;
 
-  // Kopfzeile
+  // Kopfzeile rechts: Themen-Umschalter und daneben „Aufgaben wählen“
   const topicSwitch = segmented(meta.topics.map((t) => ({ key: t.key, label: t.short, icon: t.icon })), settings.topic, onTopicSelected);
-  const sessionBadge = badge('Sitzung 0 / 0', 'neutral');
-  const streakBadge = badge('Serie 0');
+  const btnPick = button('Aufgaben wählen', { iconName: 'sliders', onClick: () => openPicker(), title: 'Aufgabentypen und Unterkategorien des Themas wählen (gilt auch für die Prüfung)' });
   const subtitle = h('p', { class: 'subtitle' });
   page.append(h('div', { class: 'page-head' }, h('h1', { text: 'Üben' }),
-    h('div', { class: 'controls' }, topicSwitch.el, sessionBadge, streakBadge), subtitle));
+    h('div', { class: 'controls' }, topicSwitch.el, btnPick), subtitle));
+
+  // Zeile darunter: aktuelle Auswahl bzw. Fokus-Chip, rechts Sitzung und Serie
+  const selectionText = h('span', { class: 'selection' });
+  const chipText = h('span');
+  const chip = h('span', { class: 'chip', hidden: true }, chipText,
+    h('button', { type: 'button', title: 'Fokus beenden – vorige Auswahl wiederherstellen', 'aria-label': 'Fokus beenden', onClick: () => endFocus() }, icon('x', 16)));
+  const sessionBadge = badge('Sitzung 0 / 0', 'neutral');
+  const streakBadge = badge('Serie 0');
+  page.append(h('div', { class: 'pick-row' }, selectionText, chip, h('span', { class: 'spacer' }), sessionBadge, streakBadge));
+  let sheet = null;
 
   // Aufgabenkarte
   const view = createTaskView({ fieldKinds: meta.fieldKinds, difficulties: meta.difficulties, settings, onSubmit: onSubmit, onHint: () => view.showHint() });
+  const btnFocus = button('Nur diesen Typ üben', { variant: 'ghost', iconName: 'target', cls: 'small', onClick: () => focusCurrent(), title: 'Auswahl auf Typ und Unterkategorie dieser Aufgabe setzen – ✕ am Fokus-Chip stellt sie wieder her' });
   const positionBadge = badge('', 'neutral');
   positionBadge.title = 'Position im Verlauf – mit „Zurück“ (Alt + ←) blätterst du zu früheren Aufgaben';
-  view.topRight.append(positionBadge);
+  view.topRight.append(btnFocus, positionBadge);
   page.append(view.el);
 
   const btnBack = button('Zurück', { variant: 'ghost', iconName: 'arrow_left', onClick: goBack, cls: 'back-btn', title: 'Vorige Aufgabe (Alt + ←)' });
@@ -73,6 +85,54 @@ export function createPracticePage(ctx) {
     const topic = settings.topicMeta(settings.topic);
     topicSwitch.set(topic.key);
     subtitle.textContent = `${topic.title}: ${topic.subtitle}`;
+    refreshSelection();
+  }
+
+  // ---------------------------------------------------------------- Auswahl, Fokus
+  function refreshSelection() {
+    const topic = settings.topicMeta(settings.topic);
+    const focus = settings.focusActive(topic.key);
+    chip.hidden = !focus;
+    selectionText.hidden = !!focus;
+    if (focus) chipText.textContent = focusText(topic, focus);
+    selectionText.textContent = selectionSummary(topic, settings.kinds, settings.variants);
+    updateFocusButton();
+  }
+
+  function updateFocusButton() {
+    if (!task) { btnFocus.hidden = true; return; }
+    const wanted = cleanVariants(settings.topicMeta(task.topic), task.variant ? { [task.kind]: [task.variant] } : {});
+    const kinds = settings.kindsFor(task.topic);
+    const same = kinds.length === 1 && kinds[0] === task.kind && JSON.stringify(settings.variantsFor(task.topic)) === JSON.stringify(wanted);
+    btnFocus.hidden = same;
+  }
+
+  const matchesSelection = (t) => selectionContains(settings.kinds, settings.variants, t.kind, t.variant || '');
+
+  function openPicker() {
+    if (sheet) return;
+    sheet = openKindSheet({
+      topic: settings.topicMeta(settings.topic), settings, anchor: btnPick,
+      onClose: () => {
+        sheet = null;
+        refreshSelection();
+        if (task && (task.topic !== settings.topic || !matchesSelection(task))) newTask();
+      },
+    });
+  }
+
+  function focusCurrent() {
+    // „Nur diesen Typ üben“: Auswahl auf Typ + Unterkategorie der angezeigten Aufgabe
+    if (!task) return;
+    settings.setFocus(task.topic, task.kind, task.variant || '');
+    refreshSelection();
+  }
+
+  function endFocus() {
+    // ✕ am Fokus-Chip: vorige Auswahl wiederherstellen
+    settings.clearFocus(settings.topic);
+    refreshSelection();
+    if (task && !matchesSelection(task)) newTask();
   }
 
   function onTopicSelected(key) {
@@ -120,6 +180,7 @@ export function createPracticePage(ctx) {
     bus.emit('prefix', await py.cheatsheetPrefix(task));
     window.scrollTo({ top: 0 });
     updatePosition();
+    updateFocusButton();
   }
 
   function goBack() {
@@ -172,7 +233,7 @@ export function createPracticePage(ctx) {
     }
     busy = true;
     try {
-      const t = await py.generate(settings.topic, settings.difficulty, settings.kinds);
+      const t = await py.generate(settings.topic, settings.difficulty, settings.kinds, settings.variants);
       history.push({ task: t, answers: {}, phase: 'answering', locked: false, recorded: false, solutionShown: false, started: performance.now(), feedback: null, marks: {}, tries: 0, checked: null });
       if (history.length > HISTORY_LIMIT) history.shift();
       histIndex = history.length - 1;
@@ -184,6 +245,7 @@ export function createPracticePage(ctx) {
       view.setTask(t, animate && settings.animations);
       solutionCard.hidden = true;
       setPhase('answering');
+      updateFocusButton();
       view.focusFirst();
       bus.emit('prefix', await py.cheatsheetPrefix(t));
       window.scrollTo({ top: 0 });
@@ -268,13 +330,14 @@ export function createPracticePage(ctx) {
     key: 'ueben',
     async show() {
       applyTopic();
-      if (!task || task.topic !== settings.topic || task.difficulty !== settings.difficulty || !settings.kinds.includes(task.kind)) {
+      if (!task || task.topic !== settings.topic || task.difficulty !== settings.difficulty || !matchesSelection(task)) {
         await newTask(false);
       }
       refreshBadges();
       view.focusFirst();
     },
     refreshBadges,
+    refreshSelection,
     goBack,
     next: () => newTask(),
     get task() { return task; },

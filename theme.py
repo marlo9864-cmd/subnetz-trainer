@@ -191,6 +191,12 @@ class ThemeManager(QObject):
                 f'stroke="{palette.on_accent}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">'
                 '<path d="M20 6 9 17l-5-5"/></svg>',
             ),
+            "@dash_icon": (
+                f"dash_{suffix}.svg",
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+                f'stroke="{palette.accent}" stroke-width="3.5" stroke-linecap="round">'
+                '<path d="M6 12h12"/></svg>',
+            ),
         }
         result: dict[str, str] = {}
         for token, (name, content) in svgs.items():

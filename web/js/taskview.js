@@ -108,7 +108,8 @@ export function createTaskView({ fieldKinds, difficulties, settings, onSubmit, o
     view.locked = false;
     view.lastCheck = null;
     el.classList.remove('flash-ok', 'flash-bad');
-    kindBadge.textContent = task.kind_label || task.kind;
+    // Typ-Badge, bei ausdrücklich gewählter Unterkategorie mit deren Namen (wie Task.badge_text)
+    kindBadge.textContent = task.variant_label ? `${task.kind_label || task.kind} · ${task.variant_label}` : (task.kind_label || task.kind);
     diffBadge.textContent = (difficulties && difficulties[task.difficulty]) || task.difficulty;
     question.textContent = task.question;
     display.textContent = task.display;

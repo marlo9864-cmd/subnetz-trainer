@@ -41,7 +41,12 @@ export function createExamPage(ctx) {
   function refreshStart() {
     const topic = settings.topicMeta(settings.topic);
     topicSwitch.set(topic.key);
-    const kinds = settings.kindsFor(topic.key).map((k) => topic.kinds.find((x) => x.key === k).title);
+    const variants = settings.variantsFor(topic.key);
+    const kinds = settings.kindsFor(topic.key).map((k) => {
+      const kind = topic.kinds.find((x) => x.key === k);
+      const names = (variants[k] || []).map((v) => (kind.variants.find((x) => x.key === v) || { title: v }).title);
+      return names.length ? `${kind.title} (${names.join(', ')})` : kind.title;
+    });
     tileCount.setText(String(settings.examCount));
     tileTime.setText(settings.examMinutes ? `${settings.examMinutes} min` : 'keins');
     tileDiff.setText(meta.difficulties[settings.difficulty]);
@@ -77,7 +82,8 @@ export function createExamPage(ctx) {
       topicKey = settings.topic;
       const kinds = settings.kindsFor(topicKey);
       tasks = [];
-      for (let i = 0; i < settings.examCount; i++) tasks.push(await py.generate(topicKey, difficulty, kinds));
+      const variants = settings.variantsFor(topicKey);
+      for (let i = 0; i < settings.examCount; i++) tasks.push(await py.generate(topicKey, difficulty, kinds, variants));
       items = [];
       index = 0;
       startedAt = performance.now();

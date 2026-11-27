@@ -63,8 +63,11 @@ export const py = {
   difficulties: async () => asJson(await call('difficulties_json')),
   fieldKinds: async () => asJson(await call('field_kinds_json')),
   cheatsheet: async () => asJson(await call('cheatsheet_json')),
-  generate: async (topic, difficulty, kinds) => asJson(await call('generate_json', topic, difficulty, kinds && kinds.length ? JSON.stringify(kinds) : '')),
-  generateKind: async (topic, kind, difficulty) => asJson(await call('generate_kind_json', topic, kind, difficulty)),
+  // variants: {typ: [unterkategorie, …]} – fehlt ein Typ oder ist die Liste leer: alle Unterkategorien
+  generate: async (topic, difficulty, kinds, variants = null) => asJson(await call('generate_json', topic, difficulty,
+    kinds && kinds.length ? JSON.stringify(kinds) : '',
+    variants && Object.keys(variants).length ? JSON.stringify(variants) : '')),
+  generateKind: async (topic, kind, difficulty, variant = '') => asJson(await call('generate_kind_json', topic, kind, difficulty, variant || '')),
   check: async (task, answers) => asJson(await call('check_json', JSON.stringify(task), JSON.stringify(answers || {}))),
   solve: async (task) => asJson(await call('solve_json', JSON.stringify(task))),
   verify: async (task) => asJson(await call('verify_json', JSON.stringify(task))),

@@ -70,3 +70,21 @@ Alle Werte sind verbindlich und werden in `theme.py` (Farb-Token) und `styles/th
 - Segmente: Höhe **32 px**, Radius 9 px, Padding 0 16 px, Inter 14 px / 600, Farbe `text_muted`
 - Aktiv: Hintergrund `accent_soft`, Text `accent`; Hover: Text `text`, Hintergrund `card_hover`
 - Einsatz: Kopfzeile der Seiten Üben und Spickzettel, Startkarte der Prüfung, Einstellungen (Thema)
+
+## Aufgabenauswahl (Üben, Einstellungen)
+
+- Übungsseite: rechts in der Kopfzeile Themen-Umschalter und daneben der Button **„Aufgaben wählen“**
+  (Standard-Button mit Icon `sliders`); darunter links der Kurztext der Auswahl (`text_muted`, 13 px,
+  z. B. „3 von 8 Typen“) bzw. der Fokus-Chip, rechts die Badges Sitzung und Serie
+- Liste: ein Häkchen je Typ (Titel + Kurzbeschreibung), Unterkategorien eingerückt (30 px) unter einem
+  Pfeil-Button (`chevron_down`, 32 px, dreht sich beim Aufklappen). Typ-Häkchen mit drei Zuständen:
+  angehakt (`accent`), teilweise (Hintergrund `accent_soft`, Rahmen und Strich `accent`), leer
+- Desktop: schwebendes Fenster unter dem Button (Karte, max. 560 px breit, max. 78 % der Fensterhöhe);
+  Web ab 900 px: zentrierter Dialog; Web darunter (iPhone): **Bottom-Sheet** – volle Breite, oben
+  Radius 20 px, Griff 40 × 5 px, max. 88 % der Höhe, liegt über der Tab-Leiste, fährt 240 ms
+  (OutCubic) von unten herein, Hintergrund abgedunkelt (Schwarz 45 %), Esc bzw. Tippen daneben schließt
+- **Fokus-Chip**: Höhe 32 px, Radius 16 px, Hintergrund `accent_soft`, Text `accent` 13 px / 600,
+  rechts ✕ (24 px, rund) – stellt die Auswahl von vor „Nur diesen Typ üben“ wieder her
+- „Nur diesen Typ üben“: kompakter Ghost-Button (Höhe 30–32 px, 13 px, Icon `target`) oben rechts in
+  der Aufgabenkarte; verschwindet, wenn die Auswahl schon genau auf Typ + Unterkategorie steht
+- Typ-Badge der Aufgabe: „Typ · Unterkategorie“, aber nur wenn die Unterkategorie ausdrücklich gewählt ist

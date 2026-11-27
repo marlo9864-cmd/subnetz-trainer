@@ -3,11 +3,13 @@
 Die Oberfläche (JavaScript) spricht ausschließlich über diese Funktionen mit der Logik.
 Alle Ein- und Ausgaben sind JSON-Text, damit nichts an Qt oder Python-Objekten hängt:
 
-    topics_json()                         Themen mit Aufgabentypen, Standardauswahl, Hilfetexten
+    topics_json()                         Themen mit Aufgabentypen (samt Unterkategorien), Standardauswahl, Hilfetexten
     difficulties_json()                   Schwierigkeitsgrade (Schlüssel -> Anzeigename)
     field_kinds_json()                    Feldtypen: Eingabe-Regex und Platzhalter
-    generate_json(topic, diff, kinds)     neue Aufgabe (kinds = JSON-Liste oder "")
-    generate_kind_json(topic, kind, diff) Aufgabe eines bestimmten Typs
+    generate_json(topic, diff, kinds, variants)
+                                          neue Aufgabe (kinds = JSON-Liste oder "", variants = JSON-Objekt
+                                          {typ: [unterkategorie, …]} oder "" – fehlt ein Typ: alle)
+    generate_kind_json(topic, kind, diff, variant)  Aufgabe eines bestimmten Typs (variant optional)
     check_json(task, answers)             Antworten prüfen -> {"ok": bool, "fields": {key: bool}}
     solve_json(task)                      Lösung + fünf Schritte (mit Bit-Zeilen)
     verify_json(task)                     unabhängige Kontrolle der Aufgabe (Standardbibliothek)
@@ -130,7 +132,8 @@ def topics_json() -> str:
             "short": t.short,
             "subtitle": t.subtitle,
             "icon": t.icon,
-            "kinds": [{"key": k, "title": title, "desc": desc, "short": t.kind_short(k)}
+            "kinds": [{"key": k, "title": title, "desc": desc, "short": t.kind_short(k),
+                       "variants": [{"key": v, "title": vt, "desc": vd} for v, (vt, vd) in t.kind_variants(k).items()]}
                       for k, (title, desc) in t.kinds.items()],
             "default_kinds": {d: t.default_kinds(d) for d in DIFFICULTIES},
             "difficulty_help": t.difficulty_help,
@@ -154,12 +157,21 @@ def _kinds_arg(kinds_json: str | None) -> list[str] | None:
     return [str(k) for k in value] if isinstance(value, list) and value else None
 
 
-def generate_json(topic: str, difficulty: str, kinds_json: str = "") -> str:
-    return to_json(registry.generate(topic, difficulty, _kinds_arg(kinds_json)))
+def _variants_arg(variants_json: str | None) -> dict[str, list[str]] | None:
+    if not variants_json:
+        return None
+    value = json.loads(variants_json)
+    if not isinstance(value, dict):
+        return None
+    return {str(k): [str(v) for v in vs] for k, vs in value.items() if isinstance(vs, list)}
 
 
-def generate_kind_json(topic: str, kind: str, difficulty: str) -> str:
-    return to_json(registry.generate_kind(topic, kind, difficulty))
+def generate_json(topic: str, difficulty: str, kinds_json: str = "", variants_json: str = "") -> str:
+    return to_json(registry.generate(topic, difficulty, _kinds_arg(kinds_json), _variants_arg(variants_json)))
+
+
+def generate_kind_json(topic: str, kind: str, difficulty: str, variant: str = "") -> str:
+    return to_json(registry.generate_kind(topic, kind, difficulty, variant))
 
 
 def check_json(task_json: str, answers_json: str) -> str:

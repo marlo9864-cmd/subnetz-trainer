@@ -79,7 +79,8 @@ class _IconRefresher(QObject):
 
     def apply(self, palette: Palette) -> None:
         color = palette.on_accent if self.variant == "primary" else (
-            palette.danger if self.variant == "danger" else palette.text_muted)
+            palette.danger if self.variant == "danger" else (
+                palette.accent if self.variant == "chip" else palette.text_muted))
         self.btn.setIcon(icons.icon(self.name, color, 18))
 
 

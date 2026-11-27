@@ -180,7 +180,7 @@ class TaskView(Card):
         self.task = task
         self._locked = False
         self.reset_colors()
-        self.kind_badge.setText(task.kind_title)
+        self.kind_badge.setText(task.badge_text)  # mit gewählter Unterkategorie
         self.diff_badge.setText(DIFFICULTIES.get(task.difficulty, task.difficulty))
         self.question_lbl.setText(task.question)
         self.display_lbl.setText(task.display)

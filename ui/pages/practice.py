@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from config import config
 from stats import Stats
 from topics import Task, registry
+from ui.kind_picker import FocusChip, KindPickerPopup, focus_text, selection_summary
 from ui.pages.base import BasePage
 from ui.task_view import TaskView
 from ui.widgets import Badge, Card, Segmented, StepCard, fade_in, label, make_button
@@ -64,20 +65,40 @@ class PracticePage(BasePage):
         self._auto_timer.setSingleShot(True)
         self._auto_timer.timeout.connect(self.new_task)
 
-        # Kopfzeile rechts: Themen-Umschalter, Sitzung, Serie
+        # Kopfzeile rechts: Themen-Umschalter und daneben „Aufgaben wählen“
         self.topic_switch = Segmented([(t.key, t.short, t.icon) for t in registry.all()])
         self.topic_switch.changed.connect(self._topic_selected)
         self.header_row.addWidget(self.topic_switch, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.header_row.addSpacing(8)
+        self.btn_pick = make_button("Aufgaben wählen", "default", "sliders")
+        self.btn_pick.setToolTip("Aufgabentypen und Unterkategorien des Themas wählen (gilt auch für die Prüfung)")
+        self.btn_pick.clicked.connect(self.open_picker)
+        self.header_row.addWidget(self.btn_pick, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        # Zeile darunter: aktuelle Auswahl bzw. Fokus-Chip, rechts Sitzung und Serie
+        pick_row = QHBoxLayout()
+        pick_row.setSpacing(10)
+        self.selection_lbl = label("", "Muted")
+        pick_row.addWidget(self.selection_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.focus_chip = FocusChip()
+        self.focus_chip.closed.connect(self.end_focus)
+        pick_row.addWidget(self.focus_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        pick_row.addStretch()
         self.session_badge = Badge("Sitzung 0 / 0", "neutral")
         self.streak_badge = Badge("Serie 0")
-        self.header_row.addWidget(self.session_badge, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.header_row.addWidget(self.streak_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        pick_row.addWidget(self.session_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        pick_row.addWidget(self.streak_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.add_layout(pick_row)
+        self._picker: KindPickerPopup | None = None
 
         # Aufgabenkarte
         self.view = TaskView()
         self.view.submitted.connect(self.on_submit)
         self.view.hint_requested.connect(self.view.show_hint)
+        self.btn_focus = make_button("Nur diesen Typ üben", "ghost", "target")
+        self.btn_focus.setProperty("compact", True)
+        self.btn_focus.setToolTip("Auswahl auf Typ und Unterkategorie dieser Aufgabe setzen – ✕ am Fokus-Chip stellt sie wieder her")
+        self.btn_focus.clicked.connect(self.focus_current)
+        self.view.top_right.addWidget(self.btn_focus)
         self.position_badge = Badge("", "neutral")
         self.position_badge.setToolTip("Position im Verlauf – mit „Zurück“ (Alt + ←) blätterst du zu früheren Aufgaben")
         self.view.top_right.addWidget(self.position_badge)
@@ -138,11 +159,12 @@ class PracticePage(BasePage):
         self.refresh_badges()
         self.new_task(animate=False)
 
-    # ------------------------------------------------------------------ Thema
+    # ------------------------------------------------------------------ Thema, Auswahl
     def _apply_topic(self) -> None:
         topic = registry.get(config.topic)
         self.topic_switch.set_current(topic.key)
         self.subtitle_lbl.setText(f"{topic.title}: {topic.subtitle}")
+        self.refresh_selection()
 
     def _topic_selected(self, key: str) -> None:
         if key == config.topic:
@@ -151,6 +173,56 @@ class PracticePage(BasePage):
         self._apply_topic()
         self.topic_changed.emit(key)
         self.new_task()
+
+    def refresh_selection(self) -> None:
+        """Kurztext bzw. Fokus-Chip und „Nur diesen Typ üben“ an die aktuelle Auswahl anpassen."""
+        topic = registry.get(config.topic)
+        focus = config.focus_active(topic.key)
+        self.focus_chip.setVisible(focus is not None)
+        self.selection_lbl.setVisible(focus is None)
+        if focus is not None:
+            self.focus_chip.set_text(focus_text(topic, focus))
+        self.selection_lbl.setText(selection_summary(topic, config.kinds, config.variants))
+        self._update_focus_button()
+
+    def _update_focus_button(self) -> None:
+        task = self.task
+        if task is None:
+            self.btn_focus.setVisible(False)
+            return
+        wanted = registry.clean_variants(registry.get(task.topic), {task.kind: [task.variant]} if task.variant else {})
+        same = config.kinds_for(task.topic) == [task.kind] and config.variants_for(task.topic) == wanted
+        self.btn_focus.setVisible(not same)
+
+    def _matches_selection(self, task: Task) -> bool:
+        return registry.selection_contains(config.kinds, config.variants, task.kind, task.variant)
+
+    def open_picker(self) -> None:
+        if self._picker is not None:
+            return
+        self._picker = KindPickerPopup(config.topic, self)
+        self._picker.closed.connect(self._picker_closed)
+        self._picker.show_below(self.btn_pick)
+
+    def _picker_closed(self) -> None:
+        self._picker = None
+        self.refresh_selection()
+        if self.task is not None and (self.task.topic != config.topic or not self._matches_selection(self.task)):
+            self.new_task()
+
+    def focus_current(self) -> None:
+        """„Nur diesen Typ üben“: Auswahl auf Typ + Unterkategorie der angezeigten Aufgabe."""
+        if self.task is None:
+            return
+        config.set_focus(self.task.topic, self.task.kind, self.task.variant)
+        self.refresh_selection()
+
+    def end_focus(self) -> None:
+        """✕ am Fokus-Chip: vorige Auswahl wiederherstellen."""
+        config.clear_focus(config.topic)
+        self.refresh_selection()
+        if self.task is not None and not self._matches_selection(self.task):
+            self.new_task()
 
     # ------------------------------------------------------------------ Verlauf
     def _save_current(self) -> None:
@@ -208,6 +280,7 @@ class PracticePage(BasePage):
         self.prefix_changed.emit(entry.task.cheatsheet_prefix)
         self.scroll.verticalScrollBar().setValue(0)
         self._update_position()
+        self._update_focus_button()
 
     def go_back(self) -> None:
         """Eine Aufgabe zurück – mit allem, was dort schon eingetragen war."""
@@ -256,7 +329,7 @@ class PracticePage(BasePage):
             self.hist_index += 1
             self._show_entry(self.history[self.hist_index], animate=animate)
             return
-        task = registry.generate(config.topic, config.difficulty, config.kinds)
+        task = registry.generate(config.topic, config.difficulty, config.kinds, config.variants)
         self.history.append(HistoryEntry(task, started=time.monotonic()))
         if len(self.history) > HISTORY_LIMIT:
             self.history.pop(0)
@@ -272,6 +345,7 @@ class PracticePage(BasePage):
         self.view.focus_first()
         self.prefix_changed.emit(task.cheatsheet_prefix)
         self.scroll.verticalScrollBar().setValue(0)
+        self._update_focus_button()
 
     def on_submit(self) -> None:
         if self.task is None or self.view.locked:
@@ -341,9 +415,9 @@ class PracticePage(BasePage):
 
     def on_show(self) -> None:
         self._apply_topic()
-        # Thema, Schwierigkeit oder Typen wurden in den Einstellungen geändert -> passende neue Aufgabe
+        # Thema, Schwierigkeit oder Auswahl wurden in den Einstellungen geändert -> passende neue Aufgabe
         if (self.task is None or self.task.topic != config.topic or self.task.difficulty != config.difficulty
-                or self.task.kind not in config.kinds):
+                or not self._matches_selection(self.task)):
             self.new_task(animate=False)
         self.refresh_badges()
         if self.isVisible():

@@ -7,6 +7,13 @@ Ein neues Thema anlegen:
 3. Die Klasse in ``topics/__init__.py`` in ``TOPICS`` eintragen – fertig.
    Üben, Prüfung, Spickzettel, Statistik und Einstellungen greifen nur über die Registry auf Themen zu.
    (Ein eigenes Spickzettel-Blatt bekommt das Thema in ui/pages/cheatsheet.py.)
+
+Unterkategorien (optional): ``variants = {typ: {schlüssel: (Titel, Kurzbeschreibung)}}``. Für Typen
+mit Unterkategorien ruft die Registry ``make(kind, difficulty, rng, variant)`` auf – ``variant`` ist
+der gewählte Schlüssel oder ``""`` (keine Vorgabe: Verteilung wie bei der Schwierigkeit). Eine
+gewählte Unterkategorie hat Vorrang vor dem Zahlenbereich der Schwierigkeit. ``make`` trägt die
+Unterkategorie der erzeugten Aufgabe in ``Task.variant`` ein, auch ohne Vorgabe. Themen ohne
+Unterkategorien brauchen nichts davon; ihr ``make`` bekommt weiter genau drei Argumente.
 """
 from __future__ import annotations
 
@@ -39,8 +46,10 @@ class Topic:
     default_kinds_by_difficulty: dict[str, list[str]] = {}
     difficulty_help: str = ""  # Erklärung der Schwierigkeitsgrade (Einstellungen)
     prefix_answer_kinds: set[str] = set()           # nur Subnetting: Typen, deren Lösung der Präfix ist
+    variants: dict[str, dict[str, tuple[str, str]]] = {}  # Typ -> {Unterkategorie: (Titel, Kurzbeschreibung)}
 
-    def make(self, kind: str, difficulty: str, rng: random.Random) -> Task:
+    def make(self, kind: str, difficulty: str, rng: random.Random, variant: str = "") -> Task:
+        """Neue Aufgabe. ``variant`` kommt nur bei Typen mit Unterkategorien an (siehe oben)."""
         raise NotImplementedError
 
     def solve(self, task: Task) -> Solution:
@@ -55,3 +64,11 @@ class Topic:
 
     def kind_short(self, kind: str) -> str:
         return self.short_names.get(kind) or self.kinds[kind][0]
+
+    def kind_variants(self, kind: str) -> dict[str, tuple[str, str]]:
+        """Unterkategorien eines Typs (leer = keine)."""
+        return self.variants.get(kind, {})
+
+    def variant_title(self, kind: str, variant: str) -> str:
+        entry = self.kind_variants(kind).get(variant)
+        return entry[0] if entry else ""

@@ -38,6 +38,33 @@ export function parseIso(text) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// Gültige Unterkategorien je Typ in der Reihenfolge des Themas. Fehlt ein Typ oder ist seine Liste
+// leer bzw. vollständig, gelten alle (der Typ taucht dann nicht auf) – wie registry.clean_variants().
+export function cleanVariants(topic, variants) {
+  const result = {};
+  if (!variants || typeof variants !== 'object') return result;
+  for (const kind of topic.kinds) {
+    const chosen = variants[kind.key];
+    const valid = (kind.variants || []).map((v) => v.key);
+    if (!valid.length || !Array.isArray(chosen)) continue;
+    const keep = valid.filter((v) => chosen.includes(v));
+    if (keep.length && keep.length < valid.length) result[kind.key] = keep;
+  }
+  return result;
+}
+
+function sameVariants(a, b) {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => b[k] && a[k].join('|') === b[k].join('|'));
+}
+
+// Passt eine Aufgabe (Typ, Unterkategorie) zur Auswahl? (wie registry.selection_contains)
+export function selectionContains(kinds, variants, kind, variant) {
+  if (!kinds.includes(kind)) return false;
+  const chosen = variants[kind];
+  return !chosen || chosen.includes(variant);
+}
+
 class Emitter {
   constructor() { this._listeners = new Set(); }
   on(fn) { this._listeners.add(fn); return () => this._listeners.delete(fn); }
@@ -101,6 +128,87 @@ class Settings extends Emitter {
 
   get kinds() { return this.kindsFor(this.topic); }
 
+  _storedKinds(topicKey) {
+    // selbst gewählte Typen ([] = Standard der Schwierigkeit)
+    const topic = this.topicMeta(topicKey);
+    const valid = topic.kinds.map((k) => k.key);
+    const stored = this.data.kinds && this.data.kinds[topic.key];
+    return Array.isArray(stored) ? stored.filter((k) => valid.includes(k)) : [];
+  }
+
+  // ---- Unterkategorien je Thema: {typ: [unterkategorie, …]}; fehlt ein Typ, gelten alle
+  variantsFor(topicKey) {
+    const topic = this.topicMeta(topicKey);
+    return cleanVariants(topic, this.data.variants && this.data.variants[topic.key]);
+  }
+
+  setVariants(topicKey, variants) {
+    const topic = this.topicMeta(topicKey);
+    const all = { ...(this.data.variants || {}) };
+    const clean = cleanVariants(topic, variants);
+    if (Object.keys(clean).length) all[topic.key] = clean; else delete all[topic.key];
+    this._set('variants', all);
+  }
+
+  get variants() { return this.variantsFor(this.topic); }
+
+  resetSelection(topicKey) {
+    // Typen, Unterkategorien und Fokus zurück auf den Standard der Schwierigkeit
+    const key = this.topicMeta(topicKey).key;
+    const focus = { ...(this.data.focus || {}) };
+    delete focus[key];
+    this.data.focus = focus;
+    this.setVariants(key, {});
+    this.resetKinds(key);
+  }
+
+  // ---- Fokus („Nur diesen Typ üben“): {kind, variant, prev_kinds, prev_variants}
+  focusFor(topicKey) {
+    const topic = this.topicMeta(topicKey);
+    const data = this.data.focus && this.data.focus[topic.key];
+    return data && typeof data === 'object' && topic.kinds.some((k) => k.key === data.kind) ? data : null;
+  }
+
+  focusActive(topicKey) {
+    // gespeicherter Fokus, solange die Auswahl noch genau darauf steht – sonst null
+    const topic = this.topicMeta(topicKey);
+    const data = this.focusFor(topic.key);
+    if (!data) return null;
+    const wanted = cleanVariants(topic, data.variant ? { [data.kind]: [data.variant] } : {});
+    const kinds = this._storedKinds(topic.key);
+    return kinds.length === 1 && kinds[0] === data.kind && sameVariants(this.variantsFor(topic.key), wanted) ? data : null;
+  }
+
+  setFocus(topicKey, kind, variant = '') {
+    const topic = this.topicMeta(topicKey);
+    const kindMeta = topic.kinds.find((k) => k.key === kind);
+    if (!kindMeta) return;
+    const v = (kindMeta.variants || []).some((x) => x.key === variant) ? variant : '';
+    const active = this.focusActive(topic.key);
+    const prev = active
+      ? { prev_kinds: active.prev_kinds || [], prev_variants: active.prev_variants || {} } // Auswahl von VOR dem ersten Fokus
+      : { prev_kinds: this._storedKinds(topic.key), prev_variants: this.variantsFor(topic.key) };
+    this.data.focus = { ...(this.data.focus || {}), [topic.key]: { kind, variant: v, ...prev } };
+    this.setKinds(topic.key, [kind]);
+    this.setVariants(topic.key, v ? { [kind]: [v] } : {});
+  }
+
+  clearFocus(topicKey, restore = true) {
+    const topic = this.topicMeta(topicKey);
+    const data = this.focusFor(topic.key);
+    const focus = { ...(this.data.focus || {}) };
+    delete focus[topic.key];
+    this.data.focus = focus;
+    if (restore && data) {
+      const valid = topic.kinds.map((k) => k.key);
+      const prev = (data.prev_kinds || []).filter((k) => valid.includes(k));
+      if (prev.length) this.setKinds(topic.key, prev); else this.resetKinds(topic.key);
+      this.setVariants(topic.key, data.prev_variants || {});
+    } else {
+      this._set('focus', focus);
+    }
+  }
+
   get examCount() { const n = parseInt(this.data.exam_count, 10); return Number.isFinite(n) ? Math.min(50, Math.max(5, n)) : 10; }
   set examCount(v) { this._set('exam_count', Math.min(50, Math.max(5, parseInt(v, 10) || 10))); }
 
@@ -122,7 +230,7 @@ class Settings extends Emitter {
 
   importFrom(obj) {
     if (!obj || typeof obj !== 'object') return;
-    const allowed = ['dark', 'topic', 'difficulty', 'kinds', 'exam_count', 'exam_minutes', 'show_bits', 'auto_next', 'animations'];
+    const allowed = ['dark', 'topic', 'difficulty', 'kinds', 'variants', 'focus', 'exam_count', 'exam_minutes', 'show_bits', 'auto_next', 'animations'];
     for (const key of allowed) if (key in obj) this.data[key] = obj[key];
     write(SETTINGS_KEY, this.data);
     this.emit('import', null);

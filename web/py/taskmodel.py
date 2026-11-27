@@ -101,6 +101,12 @@ class Task:
     given: list[tuple[str, str]] = field(default_factory=list)  # weitere Angaben (Beschriftung, Wert)
     topic: str = ""
     kind_label: str = ""  # Anzeigename des Aufgabentyps (sonst aus der Registry)
+    # Unterkategorie (Schlüssel aus Topic.variants[kind]); "" = Typ ohne Unterkategorien.
+    # Themen setzen sie auch ungefragt (Einordnung für Statistik und „Nur diesen Typ üben“).
+    variant: str = ""
+    # Anzeigename der Unterkategorie – setzt die Registry NUR, wenn sie ausdrücklich gewählt war
+    # (sonst könnte das Typ-Badge die Lösung verraten, z. B. beim IPv6-Adresstyp)
+    variant_label: str = ""
     # ---- optionale Zahlenwerte, die Themen frei nutzen dürfen (Subnetting: IP + Präfix)
     ip: int = 0
     prefix: int = 0
@@ -117,6 +123,11 @@ class Task:
         from topics import registry  # spät importieren (Registry lädt die Themen)
 
         return registry.kind_title(self.kind)
+
+    @property
+    def badge_text(self) -> str:
+        """Text des Typ-Badges: Typ, bei gewählter Unterkategorie mit deren Namen."""
+        return f"{self.kind_title} · {self.variant_label}" if self.variant_label else self.kind_title
 
     @property
     def cheatsheet_prefix(self) -> int:

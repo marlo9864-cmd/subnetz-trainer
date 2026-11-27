@@ -39,7 +39,13 @@ function applyTheme(dark) {
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
-  if (location.search.includes('nosw')) return; // Entwicklung: ohne Offline-Cache testen
+  if (location.search.includes('nosw')) {
+    // Entwicklung: ohne Offline-Cache testen. Ein früher registrierter Service Worker würde sonst
+    // weiter alte Dateien liefern – abmelden und seine Caches löschen (wirkt ab dem nächsten Laden).
+    navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister()));
+    if (window.caches) caches.keys().then((keys) => keys.filter((k) => k.startsWith('subnetz-trainer')).forEach((k) => caches.delete(k)));
+    return;
+  }
   navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), { updateViaCache: 'none' }).then((reg) => {
     reg.addEventListener('updatefound', () => {
       const sw = reg.installing;

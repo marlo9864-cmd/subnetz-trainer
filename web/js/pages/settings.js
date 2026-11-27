@@ -1,8 +1,9 @@
 // Einstellungen: Darstellung, Thema und Aufgabentypen, Prüfung, Daten (Export/Import), Tastatur, Installation.
-import { h, clear, card, cardHead, button, segmented, toggle, stepper, checkbox, divider, icon, toast } from '../ui.js';
+import { h, clear, card, cardHead, button, segmented, toggle, stepper, divider, icon, toast } from '../ui.js';
 import { storageInfo } from '../store.js';
 import { runtime } from '../bridge.js';
 import { BUILD } from '../build-info.js';
+import { createKindPicker } from '../kindpicker.js';
 
 function settingRow(text, control, hint = '') {
   return h('div', { class: 'setting' },
@@ -42,73 +43,51 @@ export function createSettingsPage(ctx) {
   diffSelect.value = settings.difficulty;
   diffSelect.addEventListener('change', () => {
     settings.difficulty = diffSelect.value;
-    for (const t of meta.topics) settings.resetKinds(t.key); // neue Schwierigkeit -> Standardauswahl aller Themen
+    for (const t of meta.topics) settings.resetSelection(t.key); // neue Schwierigkeit -> Standardauswahl aller Themen
     syncBoxes();
     updateKindsHint();
   });
   const diffHint = h('small');
   const diffRow = h('div', { class: 'setting' }, h('div', { class: 'txt' }, h('div', { text: 'Schwierigkeit' }), diffHint), diffSelect);
 
-  const kindPages = {};
-  const kindBoxes = {};
+  // Aufgabentypen mit eingerückten Unterkategorien – derselbe Baustein wie „Aufgaben wählen“ auf der Übungsseite
+  const kindPickers = {};
   const kindStack = h('div');
   for (const topic of meta.topics) {
-    const list = h('div', { class: 'kinds' });
-    kindBoxes[topic.key] = {};
-    for (const kind of topic.kinds) {
-      const box = checkbox(kind.title, kind.desc, false, () => kindsChanged(topic.key));
-      kindBoxes[topic.key][kind.key] = box.input;
-      list.append(box.el);
-    }
-    list.hidden = true;
-    kindPages[topic.key] = list;
-    kindStack.append(list);
+    const picker = createKindPicker(topic, settings, { onChange: () => updateKindsHint() });
+    picker.el.hidden = true;
+    kindPickers[topic.key] = picker;
+    kindStack.append(picker.el);
   }
   const kindsHint = h('span', { class: 'faint grow' });
   const autoToggle = toggle(settings.autoNext, (v) => { settings.autoNext = v; });
   page.append(card('', cardHead('uebung', 'Was möchtest du üben?', 'Thema und Aufgabentypen gelten für Üben und Prüfung. Das Thema lässt sich auch direkt auf der Übungsseite wechseln.'),
     settingRow('Thema', topicSwitch.el), divider(), diffRow, divider(),
-    h('div', { class: 'section-label', text: 'AUFGABENTYPEN' }), kindStack,
-    h('div', { class: 'row' }, kindsHint, button('Standard für Schwierigkeit', { variant: 'ghost', iconName: 'refresh', onClick: () => { settings.resetKinds(settings.topic); syncBoxes(); updateKindsHint(); } })),
+    h('div', { class: 'section-label', text: 'AUFGABENTYPEN' }),
+    h('div', { class: 'faint', text: 'Dieselbe Auswahl wie „Aufgaben wählen“ auf der Übungsseite. Der Pfeil klappt die Unterkategorien eines Typs auf.' }),
+    kindStack,
+    h('div', { class: 'row' }, kindsHint, button('Standard für Schwierigkeit', { variant: 'ghost', iconName: 'refresh', onClick: () => { settings.resetSelection(settings.topic); syncBoxes(); updateKindsHint(); } })),
     divider(),
     settingRow('Nach richtiger Antwort automatisch weiter', autoToggle.el, 'Sonst per Enter oder „Nächste Aufgabe“.')));
 
   function syncBoxes() {
-    syncing = true;
-    for (const topic of meta.topics) {
-      const active = new Set(settings.kindsFor(topic.key));
-      for (const [key, input] of Object.entries(kindBoxes[topic.key])) input.checked = active.has(key);
-    }
-    syncing = false;
+    for (const picker of Object.values(kindPickers)) picker.sync();
   }
 
   function applyTopic() {
     const topic = settings.topicMeta(settings.topic);
     topicSwitch.set(topic.key);
-    for (const [k, list] of Object.entries(kindPages)) list.hidden = k !== topic.key;
+    for (const [k, picker] of Object.entries(kindPickers)) picker.el.hidden = k !== topic.key;
     diffHint.textContent = topic.difficulty_help;
     syncBoxes();
     updateKindsHint();
   }
 
-  function kindsChanged(topicKey) {
-    if (syncing) return;
-    const boxes = kindBoxes[topicKey];
-    let selected = Object.entries(boxes).filter(([, input]) => input.checked).map(([k]) => k);
-    if (!selected.length) {
-      const first = Object.keys(boxes)[0]; // mindestens ein Typ muss aktiv bleiben
-      syncing = true; boxes[first].checked = true; syncing = false;
-      selected = [first];
-    }
-    settings.setKinds(topicKey, selected);
-    updateKindsHint();
-  }
-
   function updateKindsHint() {
     const topic = settings.topicMeta(settings.topic);
-    const boxes = kindBoxes[topic.key];
-    const n = Object.values(boxes).filter((i) => i.checked).length;
-    kindsHint.textContent = `${n} von ${Object.keys(boxes).length} Aufgabentypen aktiv (${topic.title})`;
+    const n = settings.kindsFor(topic.key).length;
+    const extra = Object.keys(settings.variantsFor(topic.key)).length ? ' · Unterkategorien eingeschränkt' : '';
+    kindsHint.textContent = `${n} von ${topic.kinds.length} Aufgabentypen aktiv (${topic.title})${extra}`;
   }
 
   // ---- Prüfung

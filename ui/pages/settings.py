@@ -19,6 +19,7 @@ from generator import DIFFICULTIES
 from stats import Stats
 from theme import theme
 from topics import registry
+from ui.kind_picker import KindPicker
 from ui.pages.base import BasePage
 from ui.widgets import Card, IconLabel, Segmented, ToggleSwitch, divider, label, make_button
 
@@ -95,30 +96,24 @@ class SettingsPage(BasePage):
         self.diff_combo.setCurrentIndex(list(DIFFICULTIES).index(config.difficulty))
         self.diff_combo.setMinimumWidth(180)
         self.diff_combo.currentIndexChanged.connect(self._difficulty_changed)
-        self.diff_row = _row("Schwierigkeit", self.diff_combo, registry.get(config.topic).difficulty_help)
+        # Hinweis-Label immer anlegen: auch Themen ohne difficulty_help dürfen beim Start aktiv sein
+        self.diff_row = _row("Schwierigkeit", self.diff_combo, registry.get(config.topic).difficulty_help or " ")
         self.diff_help_lbl = self.diff_row.hint_lbl
         card.body.addWidget(self.diff_row)
         card.body.addWidget(divider())
 
         card.body.addWidget(label("AUFGABENTYPEN", "SectionLabel"))
+        card.body.addWidget(label("Dieselbe Auswahl wie „Aufgaben wählen“ auf der Übungsseite. "
+                                  "Der Pfeil klappt die Unterkategorien eines Typs auf.", "Faint", wrap=True))
         self.kind_stack = QStackedWidget()
+        self.kind_pickers: dict[str, KindPicker] = {}
         self.kind_boxes: dict[str, dict[str, QCheckBox]] = {}
         for topic in registry.all():
-            page = QWidget()
-            grid = QGridLayout(page)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setHorizontalSpacing(24)
-            grid.setVerticalSpacing(4)
-            boxes: dict[str, QCheckBox] = {}
-            active = set(config.kinds_for(topic.key))
-            for i, (key, (title, desc)) in enumerate(topic.kinds.items()):
-                box = QCheckBox(f"{title}  –  {desc}")
-                box.setChecked(key in active)
-                box.toggled.connect(lambda _c, t=topic.key: self._kinds_changed(t))
-                boxes[key] = box
-                grid.addWidget(box, i, 0)  # eine Spalte: lange Beschreibungen passen auch in schmale Fenster
-            self.kind_boxes[topic.key] = boxes
-            self.kind_stack.addWidget(page)
+            picker = KindPicker(topic.key)  # eine Spalte: lange Beschreibungen passen auch in schmale Fenster
+            picker.changed.connect(self._update_kinds_hint)
+            self.kind_pickers[topic.key] = picker
+            self.kind_boxes[topic.key] = picker.boxes
+            self.kind_stack.addWidget(picker)
         card.body.addWidget(self.kind_stack)
         row = QHBoxLayout()
         self.kinds_hint = label("", "Faint")
@@ -210,18 +205,15 @@ class SettingsPage(BasePage):
     # ---- Thema / Typen
     def _sync_boxes(self) -> None:
         """Häkchen ALLER Themen aus der Konfiguration übernehmen (z. B. nach Schwierigkeitswechsel)."""
-        self._syncing = True
-        for topic in registry.all():
-            active = set(config.kinds_for(topic.key))
-            for key, box in self.kind_boxes[topic.key].items():
-                box.setChecked(key in active)
-        self._syncing = False
+        for picker in self.kind_pickers.values():
+            picker.sync()
 
     def _apply_topic(self) -> None:
         topic = registry.get(config.topic)
         self.topic_switch.set_current(topic.key)
         self.kind_stack.setCurrentIndex(registry.keys().index(topic.key))
         self.diff_help_lbl.setText(topic.difficulty_help)
+        self.diff_help_lbl.setVisible(bool(topic.difficulty_help))
         self._sync_boxes()
         self._update_kinds_hint()
 
@@ -231,37 +223,22 @@ class SettingsPage(BasePage):
 
     def _difficulty_changed(self, index: int) -> None:
         config.difficulty = self.diff_combo.itemData(index)
-        # neue Schwierigkeit -> Standardauswahl für alle Themen, Häkchen überall nachziehen
+        # neue Schwierigkeit -> Standardauswahl für alle Themen (ohne Unterkategorien und Fokus)
         for topic in registry.all():
-            config.reset_kinds(topic.key)
+            config.reset_selection(topic.key)
         self._sync_boxes()
         self._update_kinds_hint()
 
     def _reset_kinds(self) -> None:
-        config.reset_kinds(config.topic)
+        config.reset_selection(config.topic)
         self._sync_boxes()
-        self._update_kinds_hint()
-
-    def _kinds_changed(self, topic_key: str) -> None:
-        if self._syncing:
-            return
-        boxes = self.kind_boxes[topic_key]
-        selected = [k for k, b in boxes.items() if b.isChecked()]
-        if not selected:
-            # mindestens ein Typ muss aktiv bleiben
-            first = next(iter(boxes))
-            self._syncing = True
-            boxes[first].setChecked(True)
-            self._syncing = False
-            selected = [first]
-        config.set_kinds(topic_key, selected)
         self._update_kinds_hint()
 
     def _update_kinds_hint(self) -> None:
         topic = registry.get(config.topic)
-        boxes = self.kind_boxes[topic.key]
-        n = sum(1 for b in boxes.values() if b.isChecked())
-        self.kinds_hint.setText(f"{n} von {len(boxes)} Aufgabentypen aktiv ({topic.title})")
+        n, total = len(config.kinds_for(topic.key)), len(topic.kinds)
+        extra = " · Unterkategorien eingeschränkt" if config.variants_for(topic.key) else ""
+        self.kinds_hint.setText(f"{n} von {total} Aufgabentypen aktiv ({topic.title}){extra}")
 
     def on_show(self) -> None:
         self._apply_topic()

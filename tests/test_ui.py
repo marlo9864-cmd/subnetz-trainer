@@ -398,13 +398,12 @@ def test_number_answers_accept_common_notations():
 def test_practice_history_back_and_forward():
     config_mod.config.animations = False
     config_mod.config.topic = "subnetting"
+    # nur Typen mit Eingabefeld: die erste Aufgabe muss die erste im Verlauf sein
+    config_mod.config.set_kinds("subnetting", ["netz", "broadcast", "bereich"])
     win = make_window()
     page = win.practice
     view = page.view
     first = view.task
-    while view.is_choice:
-        page.new_task(animate=False)
-        first = view.task
     fill_correct(view)
     page.on_submit()
     assert view.locked
@@ -425,6 +424,7 @@ def test_practice_history_back_and_forward():
     page.go_back()
     page.on_submit()                      # gesperrt -> geht weiter statt neu zu werten
     assert len(win.stats.attempts) == before, "Statistik doppelt gezählt"
+    config_mod.config.reset_kinds("subnetting")
     win.close()
 
 

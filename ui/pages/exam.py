@@ -101,7 +101,11 @@ class ExamPage(BasePage):
     def _refresh_start(self) -> None:
         topic = registry.get(config.topic)
         self.topic_switch.set_current(topic.key)
-        kinds = [topic.kinds[k][0] for k in config.kinds_for(topic.key)]
+        variants = config.variants_for(topic.key)
+        kinds = []
+        for k in config.kinds_for(topic.key):
+            names = [topic.variant_title(k, v) for v in variants.get(k, [])]
+            kinds.append(f"{topic.kinds[k][0]} ({', '.join(names)})" if names else topic.kinds[k][0])
         self.tile_count.set_value(str(config.exam_count))
         self.tile_time.set_value(f"{config.exam_minutes} min" if config.exam_minutes else "keins")
         self.tile_diff.set_value(DIFFICULTIES[config.difficulty])
@@ -166,7 +170,8 @@ class ExamPage(BasePage):
         self.difficulty = config.difficulty
         self.topic_key = config.topic
         kinds = config.kinds_for(self.topic_key)
-        self.tasks = [registry.generate(self.topic_key, self.difficulty, kinds) for _ in range(config.exam_count)]
+        variants = config.variants_for(self.topic_key)
+        self.tasks = [registry.generate(self.topic_key, self.difficulty, kinds, variants) for _ in range(config.exam_count)]
         self.items = []
         self.index = 0
         self.started_at = time.monotonic()

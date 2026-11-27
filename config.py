@@ -1,6 +1,13 @@
-"""Benutzereinstellungen (QSettings) – Theme, Thema, Schwierigkeit, Aufgabentypen je Thema, Prüfung."""
+"""Benutzereinstellungen (QSettings) – Theme, Thema, Schwierigkeit, Aufgabentypen je Thema, Prüfung.
+
+Aufgabenauswahl je Thema: ``kinds/<thema>`` (Liste der Typen), ``variants/<thema>`` (JSON-Text
+``{typ: [unterkategorie, …]}``; fehlt ein Typ: alle Unterkategorien) und ``focus/<thema>`` (JSON-Text
+für „Nur diesen Typ üben“ samt der Auswahl davor). Fehlen die Schlüssel (alte Einstellungen), gilt die
+Standardauswahl der Schwierigkeit.
+"""
 from __future__ import annotations
 
+import json
 import os
 
 from PySide6.QtCore import QObject, QSettings, Signal
@@ -89,6 +96,103 @@ class Config(QObject):
     @kinds.setter
     def kinds(self, value: list[str]) -> None:
         self.set_kinds(self.topic, list(value))
+
+    def _stored_kinds(self, topic: str) -> list[str]:
+        """Selbst gewählte Typen ([] = Standard der Schwierigkeit)."""
+        t = registry.get(topic)
+        stored = self._s.value(f"kinds/{t.key}", None)
+        if isinstance(stored, str):
+            stored = [stored]
+        return [k for k in stored or [] if k in t.kinds]
+
+    def _json(self, key: str, default):
+        try:
+            raw = self._s.value(key, "", type=str)
+        except (TypeError, ValueError):
+            return default
+        if not raw:
+            return default
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return default
+
+    # ---- Unterkategorien je Thema
+    def variants_for(self, topic: str) -> dict[str, list[str]]:
+        """Gewählte Unterkategorien je Typ; fehlt ein Typ, gelten alle seine Unterkategorien."""
+        t = registry.get(topic)
+        return registry.clean_variants(t, self._json(f"variants/{t.key}", {}))
+
+    def set_variants(self, topic: str, variants: dict[str, list[str]]) -> None:
+        t = registry.get(topic)
+        clean = registry.clean_variants(t, variants)
+        if clean:
+            self._s.setValue(f"variants/{t.key}", json.dumps(clean))
+        else:
+            self._s.remove(f"variants/{t.key}")
+        self.changed.emit()
+
+    @property
+    def variants(self) -> dict[str, list[str]]:
+        """Unterkategorien des aktuellen Themas."""
+        return self.variants_for(self.topic)
+
+    def reset_selection(self, topic: str) -> None:
+        """Typen, Unterkategorien und Fokus zurück auf den Standard der Schwierigkeit."""
+        t = registry.get(topic)
+        self._s.remove(f"focus/{t.key}")
+        self._s.remove(f"variants/{t.key}")
+        self.reset_kinds(t.key)
+
+    # ---- Fokus („Nur diesen Typ üben“)
+    def focus_for(self, topic: str) -> dict | None:
+        t = registry.get(topic)
+        data = self._json(f"focus/{t.key}", None)
+        if not isinstance(data, dict) or data.get("kind") not in t.kinds:
+            return None
+        return data
+
+    def focus_active(self, topic: str) -> dict | None:
+        """Gespeicherter Fokus, solange die Auswahl noch genau darauf steht – sonst None."""
+        t = registry.get(topic)
+        data = self.focus_for(t.key)
+        if not data:
+            return None
+        kind, variant = data["kind"], data.get("variant") or ""
+        wanted = registry.clean_variants(t, {kind: [variant]} if variant else {})
+        if self._stored_kinds(t.key) == [kind] and self.variants_for(t.key) == wanted:
+            return data
+        return None
+
+    def set_focus(self, topic: str, kind: str, variant: str = "") -> None:
+        """Nur noch diesen Typ (und diese Unterkategorie) üben; die Auswahl davor wird gemerkt."""
+        t = registry.get(topic)
+        if kind not in t.kinds:
+            return
+        variant = variant if variant in t.kind_variants(kind) else ""
+        active = self.focus_active(t.key)
+        if active:  # schon im Fokus: die Auswahl von VOR dem ersten Fokus behalten
+            prev_kinds, prev_variants = active.get("prev_kinds") or [], active.get("prev_variants") or {}
+        else:
+            prev_kinds, prev_variants = self._stored_kinds(t.key), self.variants_for(t.key)
+        self._s.setValue(f"focus/{t.key}", json.dumps(
+            {"kind": kind, "variant": variant, "prev_kinds": prev_kinds, "prev_variants": prev_variants}))
+        self.set_kinds(t.key, [kind])
+        self.set_variants(t.key, {kind: [variant]} if variant else {})
+
+    def clear_focus(self, topic: str, restore: bool = True) -> None:
+        """Fokus beenden; mit restore=True gilt wieder die Auswahl von davor."""
+        t = registry.get(topic)
+        data = self.focus_for(t.key)
+        self._s.remove(f"focus/{t.key}")
+        if restore and data:
+            prev = [k for k in data.get("prev_kinds") or [] if k in t.kinds]
+            if prev:
+                self.set_kinds(t.key, prev)
+            else:
+                self.reset_kinds(t.key)
+            self.set_variants(t.key, data.get("prev_variants") or {})
+        self.changed.emit()
 
     # ---- Prüfung
     @property

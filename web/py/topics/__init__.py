@@ -13,6 +13,12 @@ from topics.ipv6 import IPv6Topic
 
 TOPICS: dict[str, Topic] = {t.key: t for t in (SubnettingTopic(), ZahlensystemeTopic(), IPv6Topic())}
 DEFAULT_TOPIC = "subnetting"
+MAX_REPEAT_TRIES = 30  # so oft wird neu erzeugt, damit nicht zweimal dieselbe Aufgabe kommt
+
+
+def _task_key(task: Task) -> tuple:
+    """Was „dieselbe Aufgabe“ ausmacht: Typ, Frage, Anzeige und Zusatzangaben."""
+    return task.kind, task.question, task.display, tuple(tuple(g) for g in task.given)
 
 
 class _Registry:
@@ -21,6 +27,7 @@ class _Registry:
     def __init__(self) -> None:
         self.rng = random.Random()
         self._last_kind: str | None = None
+        self._last_key: tuple | None = None
 
     # ---- Themen
     def all(self) -> list[Topic]:
@@ -50,28 +57,80 @@ class _Registry:
         t = self.topic_of_kind(kind)
         return t.kind_short(kind) if t else kind
 
+    # ---- Unterkategorien
+    @staticmethod
+    def clean_variants(topic: Topic, variants: dict | None) -> dict[str, list[str]]:
+        """Gültige Auswahl je Typ, in der Reihenfolge des Themas. Fehlt ein Typ oder ist seine
+        Liste leer bzw. vollständig, gelten alle Unterkategorien (der Typ taucht dann nicht auf)."""
+        result: dict[str, list[str]] = {}
+        if not isinstance(variants, dict):
+            return result
+        for kind, chosen in variants.items():
+            valid = topic.kind_variants(kind) if kind in topic.kinds else {}
+            if not valid or not isinstance(chosen, (list, tuple)):
+                continue
+            keep = [v for v in valid if v in chosen]
+            if keep and len(keep) < len(valid):
+                result[kind] = keep
+        return result
+
+    @staticmethod
+    def selection_contains(kinds: list[str], variants: dict[str, list[str]], kind: str, variant: str) -> bool:
+        """Passt eine Aufgabe (Typ, Unterkategorie) zur Auswahl?"""
+        if kind not in kinds:
+            return False
+        chosen = variants.get(kind)
+        return not chosen or variant in chosen
+
     # ---- Aufgaben
-    def generate(self, topic_key: str, difficulty: str, kinds: list[str] | None = None) -> Task:
+    def generate(self, topic_key: str, difficulty: str, kinds: list[str] | None = None,
+                 variants: dict[str, list[str]] | None = None) -> Task:
+        """Zufällige Aufgabe aus der Auswahl. ``variants``: gewählte Unterkategorien je Typ
+        (fehlt ein Typ: alle). Nie zweimal hintereinander dieselbe Aufgabe."""
         topic = self.get(topic_key)
         pool = [k for k in (kinds or topic.default_kinds(difficulty)) if k in topic.kinds]
         if not pool:
             pool = topic.default_kinds(difficulty)
-        choices = [k for k in pool if k != self._last_kind] or pool  # nicht zweimal derselbe Typ
-        kind = self.rng.choice(choices)
-        self._last_kind = kind
-        return self._finish(topic, topic.make(kind, difficulty, self.rng))
+        chosen = self.clean_variants(topic, variants)
+        choices = [k for k in pool if k != self._last_kind] or pool  # möglichst nicht zweimal derselbe Typ
+        task: Task | None = None
+        for _ in range(MAX_REPEAT_TRIES):
+            kind = self.rng.choice(choices)
+            options = chosen.get(kind)
+            task = self._make(topic, kind, difficulty, self.rng.choice(options) if options else "")
+            if _task_key(task) != self._last_key:
+                break
+        assert task is not None
+        self._remember(task)
+        return task
 
-    def generate_kind(self, topic_key: str, kind: str, difficulty: str) -> Task:
-        self._last_kind = kind
+    def generate_kind(self, topic_key: str, kind: str, difficulty: str, variant: str = "") -> Task:
         topic = self.get(topic_key)
-        return self._finish(topic, topic.make(kind, difficulty, self.rng))
+        task = self._make(topic, kind, difficulty, variant if variant in topic.kind_variants(kind) else "")
+        self._remember(task)
+        return task
+
+    def _remember(self, task: Task) -> None:
+        self._last_kind = task.kind
+        self._last_key = _task_key(task)
+
+    def _make(self, topic: Topic, kind: str, difficulty: str, variant: str) -> Task:
+        # Themen ohne Unterkategorien bekommen weiter genau drei Argumente
+        if topic.kind_variants(kind):
+            task = topic.make(kind, difficulty, self.rng, variant)
+        else:
+            task = topic.make(kind, difficulty, self.rng)
+        return self._finish(topic, task, variant)
 
     @staticmethod
-    def _finish(topic: Topic, task: Task) -> Task:
-        """Thema und Anzeigename nachtragen, damit Themen das nicht selbst tun müssen."""
+    def _finish(topic: Topic, task: Task, variant: str = "") -> Task:
+        """Thema und Anzeigenamen nachtragen, damit Themen das nicht selbst tun müssen."""
         task.topic = topic.key
         if not task.kind_label:
             task.kind_label = topic.kinds[task.kind][0]
+        if variant:  # ausdrücklich gewählt -> Badge zeigt die Unterkategorie
+            task.variant = variant
+            task.variant_label = topic.variant_title(task.kind, variant)
         return task
 
     def topic_for(self, task: Task) -> Topic:
