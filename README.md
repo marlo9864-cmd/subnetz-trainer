@@ -7,6 +7,7 @@ Eine Desktop-Lern-App (Python 3 + PySide6/Qt) für Netzwerktechnik-Grundlagen, a
 | **IPv4-Subnetting** | Netzadresse, Broadcast, Host-Bereich, Hostanzahl, Subnetzmaske ↔ Präfix, „Gleiches Subnetz?“, Präfix für Hostanzahl, Subnetze bilden · ab „Schwer“: **VLSM**, **Netze zusammenfassen** (Sammelroute), **Adressart** (Netz/Broadcast/Host) | Oktettgrenze (/8, /16, /24), 2. Oktett (/9–/15), 3. Oktett (/17–/23), 4. Oktett (/25–/30) für alle Typen mit IP + Präfix; Subnetze bilden nach Anzahl Subnetze oder nach Hosts pro Subnetz |
 | **Zahlensysteme** | Dezimal ↔ Binär, Dezimal ↔ Hex, Binär ↔ Hex, IPv4 ↔ Binär · ab „Schwer“: **Dezimal ↔ Oktal**, **Binär ↔ Oktal** | – |
 | **IPv6-Grundlagen** | Adresse kürzen und ausschreiben, Netzpräfix, Interface-ID, Adresstyp (inkl. Site-Local, veraltet), Subnetz bilden, Anzahl Subnetze, EUI-64 · ab „Schwer“: **Solicited-Node-Adresse**, **Multicast-Scope**, **erste und letzte Adresse**, **„Liegt im Präfix?“** | Kürzen: eine Nullfolge / nur einzelne Nullgruppen / mehrere Folgen · Präfix: Gruppen-, Nibble-, Bitgrenze · Adresstyp: Schwerpunkt je Typ (mit Verwechslungskandidaten) · Subnetz: /48 → /64, /56 → /64, /48 → /56, /48 → /52 · EUI-64: Interface-ID, Link-Local-Adresse, SLAAC mit /64-Präfix, rückwärts MAC aus Interface-ID |
+| **Ports & Dienste** | Port → Dienst (vier Knöpfe), Dienst → Port · ab „Mittel“: **Transportprotokoll**, **Verschlüsselt?**, **Portbereich** (IANA) · ab „Schwer“: **Verschlüsselte Variante** (Gegenstück), **Praxis-Szenario** – 40 Ports in vier Stufen | Stufe 1 – Top 10, Stufe 2 – Platz 11–20, Stufe 3 – Platz 21–30, Stufe 4 – Platz 31–40 (alle Typen außer Portbereich); bei Stufe 2–4 kommt etwa jede vierte Aufgabe zur Wiederholung aus den Stufen darunter |
 
 Das Thema wird oben auf der Übungsseite, im Prüfungsmodus und in den Einstellungen umgeschaltet.
 Je Thema lassen sich Aufgabentypen und Unterkategorien einzeln an- und abwählen – direkt auf der Übungsseite
@@ -15,9 +16,12 @@ Je Thema lassen sich Aufgabentypen und Unterkategorien einzeln an- und abwählen
 
 - **Üben** – Aufgaben mit Hinweis (Taste **H**), aufklappbarem Lösungsweg in 5 Schritt-Karten und Verlauf („Zurück“ holt die vorige Aufgabe samt Antworten zurück).
   Nach einer falschen Antwort bleibt alles bearbeitbar: rot markierte Felder korrigieren, **„Erneut prüfen“** (Enter); die Statistik zählt nur den ersten Versuch.
-  **„Aufgaben wählen“** (Typen und Unterkategorien, im Web auf dem iPhone als Bottom-Sheet) und **„Nur diesen Typ üben“** mit Fokus-Chip (✕ stellt die vorige Auswahl wieder her)
+  **„Aufgaben wählen“** (Typen und Unterkategorien, im Web auf dem iPhone als Bottom-Sheet) und **„Nur diesen Typ üben“** mit Fokus-Chip (✕ stellt die vorige Auswahl wieder her).
+  Bei Ports: **Lernstand** je Stufe („7 von 10 sicher“ – sicher = die letzten 3 Antworten zum Port richtig), Knopf
+  **„Stufe 1 sitzt – weiter mit Stufe 2“**, und falsch beantwortete Ports kommen nach 3–5 Aufgaben noch einmal
 - **Prüfungsmodus** – feste Aufgabenanzahl, optionales Zeitlimit, animierter Fortschritt, keine Rückmeldung pro Frage, Auswertung am Ende
-- **Spickzettel** – pro Thema ein Blatt: CIDR-Tabelle, Zweierpotenzen, Rezepte; Hex-Tabelle und Stellenwerte; IPv6-Aufbau, Kürzungsregeln, Adresstypen, Präfixlängen
+- **Spickzettel** – pro Thema ein Blatt: CIDR-Tabelle, Zweierpotenzen, Rezepte; Hex-Tabelle und Stellenwerte; IPv6-Aufbau, Kürzungsregeln, Adresstypen, Präfixlängen;
+  Port-Tabelle nach Stufen (mit Lernstand), Portbereiche, Merkhilfe „99x = TLS-Varianten“, Verwechslungsgefahren
 - **Statistik** – Kennzahlen (auch je Thema), Trefferquote pro Aufgabentyp (Balken) und Verlauf (Linie) mit QtCharts,
   Trefferquote je Unterkategorie und **Schwachstellen** (letzte 20 Versuche je Typ/Unterkategorie, ab 5 Versuchen) mit „Üben“ und **„Schwächen üben“**
 - **Einstellungen** – Dark/Light, Thema, Schwierigkeit, Aufgabentypen und Unterkategorien je Thema, Prüfungsumfang, Animationen
@@ -37,8 +41,8 @@ starten. Fertige Pakete erzeugt `python tools/make_release.py` (oder `build_exe.
 
 | Paket | Inhalt | Für wen |
 |-------|--------|---------|
-| `SubnetzTrainer-1.1.0-Windows.zip` | .exe, ANLEITUNG.txt, Schriftlizenzen | Lernende, jeder Windows-PC (10/11, 64 Bit) |
-| `SubnetzTrainer-1.1.0-Quellcode.zip` | kompletter Quellcode, Start-Skripte, Tests | Weiterentwicklung auf einem anderen PC |
+| `SubnetzTrainer-1.2.0-Windows.zip` | .exe, ANLEITUNG.txt, Schriftlizenzen | Lernende, jeder Windows-PC (10/11, 64 Bit) |
+| `SubnetzTrainer-1.2.0-Quellcode.zip` | kompletter Quellcode, Start-Skripte, Tests | Weiterentwicklung auf einem anderen PC |
 
 Beim ersten Start meldet Windows SmartScreen eventuell „Der Computer wurde geschützt“ (unsignierte .exe):
 „Weitere Informationen → Trotzdem ausführen“.
@@ -112,7 +116,7 @@ Logik + `bridge.py` + `logic.zip`), `vendor/pyodide/` (Pyodide-Laufzeit, lokal �
 `fonts/`, `icons/`, `manifest.webmanifest`, `sw.js` + `precache-manifest.js` (Offline-Cache).
 
 **GitHub einrichten (einmalig):** Repository anlegen, Remote setzen, pushen. Dann unter *Settings → Pages*
-als Source **„GitHub Actions“** wählen. Ein Tag `v1.1.0` (`git tag v1.1.0 && git push origin v1.1.0`) baut
+als Source **„GitHub Actions“** wählen. Ein Tag `v1.2.0` (`git tag v1.2.0 && git push origin v1.2.0`) baut
 über `.github/workflows/release.yml` die Windows-.exe auf einem GitHub-Runner und hängt die ZIP-Pakete an
 ein Release – die Windows-Version lässt sich so ohne den eigenen PC verteilen.
 
@@ -163,9 +167,10 @@ topics/base.py          Themen-Schnittstelle (Topic)
 topics/subnetting.py    Thema IPv4-Subnetting (bindet generator.py + solver.py an)
 topics/zahlensysteme.py Thema Zahlensysteme (Erzeugung, Lösungswege, Kontrolle)
 topics/ipv6.py          Thema IPv6-Grundlagen (Kürzen, Präfix, Typen, EUI-64)
+topics/ports.py         Thema Ports & Dienste (Tabelle PORTS mit 40 Einträgen = einzige Quelle für Aufgaben und Spickzettel)
 generator.py            Subnetting-Aufgaben (12 Typen, Unterkategorien, 3 Schwierigkeitsgrade)
 solver.py               Subnetting-Rechenlogik, Antwortprüfung, Lösungswege, ipaddress-Kontrolle
-stats.py                Statistik (JSON im Benutzerprofil, tolerant gelesen, atomar geschrieben)
+stats.py                Statistik (JSON im Benutzerprofil, tolerant gelesen, atomar geschrieben), Lernstand je Eintrag
 config.py               Einstellungen (QSettings): Thema, Schwierigkeit, Typen und Unterkategorien je Thema, Fokus, Prüfung
 theme.py                Farb-Token Dark/Light, Schriften, QSS-Erzeugung
 resources.py            Pfadauflösung (auch in der .exe) und portabler Modus
@@ -183,7 +188,7 @@ tools/                  make_icon.py, screenshots.py (Offscreen-Screenshots), du
 setup.bat / start.bat / build_exe.bat   Einrichten, Starten und Bauen auf einem PC mit Python
 deploy_web.bat          Web-App bauen, committen, pushen (GitHub Pages)
 tests/                  test_solver.py, test_zahlensysteme.py, test_ipv6.py, test_topics_api.py, test_ui.py, test_portable.py, test_bridge.py,
-                        test_variants.py, test_unterkategorien.py, test_neue_typen.py, test_schwaechen.py, test_oktal.py
+                        test_variants.py, test_unterkategorien.py, test_neue_typen.py, test_schwaechen.py, test_oktal.py, test_ports.py
 SubnetzTrainer.spec     PyInstaller-Spezifikation
 web/                    Web-App (PWA) – siehe Abschnitt „Web-App / iPhone“; web/py/bridge.py ist die Brücke zur Logik
 .github/workflows/      pages.yml (Web-App veröffentlichen), release.yml (Windows-.exe bei Tag v*)
@@ -221,8 +226,16 @@ Alle Seiten arbeiten nur über die Registry in `topics/__init__.py`. Ein Thema b
      Registry `make(kind, difficulty, rng, variant)` auf (`variant` = gewählter Schlüssel oder `""`); eine gewählte
      Unterkategorie hat Vorrang vor dem Zahlenbereich der Schwierigkeit. `make` trägt die Unterkategorie in `Task.variant` ein
      (auch ohne Vorgabe – für Statistik und „Nur diesen Typ üben“). Themen ohne Unterkategorien bleiben bei drei Argumenten.
+   - Optional **Lernstand**: Hängen Aufgaben an festen Einträgen (z. B. einzelnen Ports), trägt `make` den Eintrag in
+     `Task.data["item"]` ein; die Statistik speichert ihn je Versuch (Feld `item`). `item_groups = {gruppe: [eintrag, …]}`
+     mit `item_group_titles` lässt Übungsseite und Spickzettel „x von n sicher“ je Gruppe zeigen; ist eine Gruppe
+     komplett sicher, schlägt die Übungsseite die nächste vor (Unterkategorie gleichen Namens, sonst Schwierigkeit + 1).
+     `make_item(kind, item, difficulty, rng)` stellt einen falsch beantworteten Eintrag nach 3–5 Aufgaben erneut
+     (`registry.generate_item`, im Web `generate_item_json`). Vorbild: `topics/ports.py`.
 3. In `topics/__init__.py` die Klasse in `TOPICS` aufnehmen.
-4. Optional: ein Spickzettel-Blatt in `ui/pages/cheatsheet.py` (`sheets`-Dict) und Tests in `tests/`.
+4. In `tools/build_web.py` die Datei in `LOGIC_FILES` eintragen (sonst fehlt das Thema in der Web-App).
+5. Optional: ein Spickzettel-Blatt in `ui/pages/cheatsheet.py` (`sheets`-Dict) und `web/js/pages/cheatsheet.js`,
+   ein Icon in `ui/icons.py` und `web/js/icons.js` (gleicher SVG-Pfad) und Tests in `tests/`.
 
 Üben, Prüfung, Statistik (auch je Thema), Einstellungen (Themenumschalter, Typenliste, Schwierigkeitstext) und
 `tools/dump_tasks.py` übernehmen das neue Thema automatisch. `topics/zahlensysteme.py` ist ein vollständiges

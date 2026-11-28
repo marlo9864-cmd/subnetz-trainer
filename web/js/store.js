@@ -7,6 +7,8 @@ const SETTINGS_KEY = 'subnetz-trainer.settings';
 export const WEAK_WINDOW = 20;
 export const WEAK_MIN_ATTEMPTS = 5;
 export const WEAK_PRACTICE = 3;
+// Lernstand: Ein Eintrag (Feld „item“, z. B. ein Port) gilt als sicher, wenn die letzten 3 Antworten richtig waren
+export const MASTERY_STREAK = 3;
 const STATS_KEY = 'subnetz-trainer.stats';
 export const DIFFICULTY_KEYS = ['leicht', 'mittel', 'schwer'];
 
@@ -35,6 +37,36 @@ export function nowIso() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+// ---- Lernstand: Zeile auf Übungsseite und Spickzettel, Knopf „weiter mit …“ (wie stats.py)
+export const groupShort = (title) => String(title).split(' – ')[0];
+
+export function progressText(progress) {
+  return progress.map((g) => `${groupShort(g.title)}: ${g.sure} von ${g.total} sicher`).join(' · ');
+}
+
+// Ist eine Gruppe komplett sicher und die nächste noch nicht: {text, variants} bzw. {text, difficulty}
+// – null, wenn nichts zu tun ist oder die Auswahl schon dort steht (wie stats.stage_advice)
+export function stageAdvice(topic, progress, kinds, variants, difficulty) {
+  if (!progress || !progress.length) return null;
+  const index = progress.findIndex((g) => g.sure < g.total);
+  if (index <= 0) return null;
+  const done = progress[index - 1];
+  const next = progress[index];
+  const text = `${groupShort(done.title)} sitzt – weiter mit ${groupShort(next.title)}`;
+  const order = progress.map((g) => g.group);
+  const groupKinds = topic.kinds.filter((k) => (k.variants || []).some((v) => v.key === next.group)).map((k) => k.key);
+  if (groupKinds.length) {
+    const chosen = groupKinds.filter((k) => kinds.includes(k)).map((k) => variants[k]);
+    if (chosen.length && chosen.every((c) => c && Math.min(...c.map((v) => order.indexOf(v)).filter((i) => i >= 0)) >= index)) return null;
+    const target = { ...variants };
+    for (const k of groupKinds) target[k] = [next.group];
+    return { text, variants: target };
+  }
+  const pos = Math.max(0, DIFFICULTY_KEYS.indexOf(difficulty));
+  if (pos + 1 >= DIFFICULTY_KEYS.length) return null;
+  return { text, difficulty: DIFFICULTY_KEYS[pos + 1] };
 }
 
 export function parseIso(text) {
@@ -317,6 +349,8 @@ class Stats extends Emitter {
       s: Number.isFinite(seconds) ? Math.round(seconds * 10) / 10 : 0,
       // optional: Unterkategorie – übernehmen, nicht verwerfen (wie stats.py)
       ...(typeof raw.variant === 'string' && raw.variant.trim() ? { variant: raw.variant.trim().slice(0, 40) } : {}),
+      // optional: Lernstand-Eintrag (z. B. ein Port) – ebenso übernehmen
+      ...(typeof raw.item === 'string' && raw.item.trim() ? { item: raw.item.trim().slice(0, 40) } : {}),
     };
   }
 
@@ -341,13 +375,36 @@ class Stats extends Emitter {
     this.save();
   }
 
-  recordAttempt(kind, ok, mode, difficulty, seconds = 0, variant = '') {
+  recordAttempt(kind, ok, mode, difficulty, seconds = 0, variant = '', item = '') {
     this.attempts.push({
       t: nowIso(), kind, topic: this.topicOfKind[kind] || '', ok: !!ok, mode, diff: difficulty,
       s: Math.round((Number(seconds) || 0) * 10) / 10,
       ...(variant ? { variant } : {}),
+      ...(item ? { item } : {}),
     });
     this.save();
+  }
+
+  masteredItems(topic, streak = MASTERY_STREAK) {
+    // Einträge eines Themas, deren letzte `streak` Antworten alle richtig waren (wie Stats.mastered_items)
+    const history = new Map();
+    for (const a of this.attempts) {
+      if (a.topic !== topic || !a.item) continue;
+      if (!history.has(a.item)) history.set(a.item, []);
+      history.get(a.item).push(a.ok);
+    }
+    const result = new Set();
+    for (const [item, oks] of history) if (oks.length >= streak && oks.slice(-streak).every(Boolean)) result.add(item);
+    return result;
+  }
+
+  itemProgress(topic, streak = MASTERY_STREAK) {
+    // Lernstand je Gruppe (topic.item_groups): [{group, title, sure, total}] – leer ohne Gruppen
+    const meta = this.meta && this.meta.topics.find((t) => t.key === topic);
+    const groups = (meta && meta.item_groups) || [];
+    if (!groups.length) return [];
+    const sure = this.masteredItems(topic, streak);
+    return groups.map((g) => ({ group: g.key, title: g.title, sure: g.items.filter((i) => sure.has(i)).length, total: g.items.length }));
   }
 
   _entryOrder(kind, variant) {

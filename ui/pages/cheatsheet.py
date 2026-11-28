@@ -19,7 +19,9 @@ from PySide6.QtWidgets import (
 from config import config
 from solver import block_size, int_to_ip, mask_from_prefix, usable_hosts, wildcard
 from theme import MONO_FONT, Palette, qcolor, theme
+from stats import Stats, group_short
 from topics import registry
+from topics.ports import cheatsheet_data as ports_cheatsheet
 from topics.zahlensysteme import HEX_DIGITS, to_bin
 from ui.pages.base import BasePage
 from ui.widgets import Badge, Card, IconLabel, Segmented, label
@@ -520,12 +522,125 @@ class IPv6Sheet(QWidget):
 
 
 # ----------------------------------------------------------------------------
+# Blatt 4: Ports & Dienste (Daten aus topics/ports.py – dieselbe Tabelle wie die Aufgaben)
+# ----------------------------------------------------------------------------
+
+PORT_COLUMNS = ["#", "Port", "Protokoll", "Dienst", "Wofür", "verschlüsselt"]
+
+
+class PortsSheet(QWidget):
+    def __init__(self, page: "CheatSheetPage") -> None:
+        super().__init__()
+        self.page = page
+        data = ports_cheatsheet()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(20)
+
+        self.progress_badges: dict[str, Badge] = {}
+        self.tables: list[QTableWidget] = []
+        for stufe in data["stufen"]:
+            card = Card(padding=8)
+            head = QHBoxLayout()
+            head.setContentsMargins(12, 8, 12, 0)
+            head.setSpacing(10)
+            head.addWidget(IconLabel("plug", 20, "accent"))
+            head.addWidget(label(stufe["title"], "CardTitle"))
+            head.addStretch()
+            badge = Badge("", "neutral")
+            badge.setToolTip("Sicher = die letzten drei Antworten zu diesem Eintrag waren richtig")
+            self.progress_badges[stufe["key"]] = badge
+            head.addWidget(badge)
+            card.body.addLayout(head)
+            rows = stufe["rows"]
+            table = _styled_table(len(rows), PORT_COLUMNS, row_height=34)
+            header = table.horizontalHeader()
+            for col, width in ((0, 44), (1, 132), (2, 190), (3, 170), (5, 130)):
+                header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+                table.setColumnWidth(col, width)
+            header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+            for r, row in enumerate(rows):
+                purpose = row["purpose"] + (f" ({row['note']})" if row["note"] else "")
+                values = [str(row["rank"]), row["ports"], row["proto"], row["service"], purpose, row["encrypted"]]
+                for col, text in enumerate(values):
+                    item = _mono_item(text) if col in (1, 2) else QTableWidgetItem(text)
+                    if col not in (1, 2):
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    if col == 4:
+                        item.setToolTip(purpose)
+                    table.setItem(r, col, item)
+            card.body.addWidget(table)
+            self.tables.append(table)
+            lay.addWidget(card)
+        lay.addWidget(label(data["special_note"], "Faint", wrap=True))
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(20)
+        ranges = Card()
+        _card_head(ranges, "target", "Portbereiche (IANA, RFC 6335)")
+        rgrid = QGridLayout()
+        rgrid.setHorizontalSpacing(14)
+        rgrid.setVerticalSpacing(6)
+        for r, rng in enumerate(data["ranges"]):
+            rgrid.addWidget(label(f"{rng['from']}–{rng['to']}", "Mono"), r, 0)
+            rgrid.addWidget(label(rng["name"].split(" (")[0], "Muted", wrap=True), r, 1)
+        rgrid.setColumnStretch(1, 1)
+        ranges.body.addLayout(rgrid)
+        ranges.body.addWidget(label("System Ports brauchen unter Unix besondere Rechte; Dynamic/Private Ports "
+                                    "vergibt das Betriebssystem für ausgehende Verbindungen.", "Faint", wrap=True))
+        grid.addWidget(ranges, 0, 0)
+        tls = Card()
+        _card_head(tls, "lightbulb", "Merkhilfe")
+        tls.body.addWidget(label(f"<b>{data['tls_hint']}</b>", "Muted", wrap=True))
+        tls.body.addWidget(label("STARTTLS (bei FTP: AUTH TLS) verschlüsselt eine Klartext-Verbindung "
+                                 "nachträglich – SMTP 25, IMAP 143, POP3 110, FTP 21, LDAP 389.", "Faint", wrap=True))
+        grid.addWidget(tls, 0, 1)
+        conf = Card()
+        _card_head(conf, "x", "Verwechslungsgefahren")
+        cgrid = QGridLayout()
+        cgrid.setHorizontalSpacing(14)
+        cgrid.setVerticalSpacing(6)
+        for r, (a, b) in enumerate(data["confusions"]):
+            cgrid.addWidget(label(f"<b>{a}</b> &nbsp;↔&nbsp; <b>{b}</b>", "Muted", wrap=True), r // 2, r % 2)
+        cgrid.setColumnStretch(0, 1)
+        cgrid.setColumnStretch(1, 1)
+        conf.body.addLayout(cgrid)
+        grid.addWidget(conf, 1, 0, 1, 2)
+        lay.addLayout(grid)
+        lay.addStretch()
+
+        theme.changed.connect(self._recolor)
+        self._recolor(theme.palette)
+
+    def refresh_progress(self, stats: Stats | None) -> None:
+        progress = {g["group"]: g for g in stats.item_progress("ports")} if stats else {}
+        for key, badge in self.progress_badges.items():
+            g = progress.get(key)
+            badge.setVisible(g is not None)
+            if g:
+                badge.setText(f"{group_short(g['title'])}: {g['sure']} von {g['total']} sicher")
+                badge.set_state("ok" if g["sure"] == g["total"] else "neutral")
+
+    def _recolor(self, palette: Palette) -> None:
+        base_text = qcolor(palette.text)
+        muted = qcolor(palette.text_muted)
+        for table in self.tables:
+            for row in range(table.rowCount()):
+                for col in range(len(PORT_COLUMNS)):
+                    item = table.item(row, col)
+                    if item is not None:
+                        item.setForeground(QBrush(base_text if col in (1, 3) else muted))
+
+
+# ----------------------------------------------------------------------------
 # Seite
 # ----------------------------------------------------------------------------
 
 class CheatSheetPage(BasePage):
-    def __init__(self) -> None:
+    def __init__(self, stats: Stats | None = None) -> None:
         super().__init__("Spickzettel", "Alles Wichtige auf einen Blick – pro Thema ein Blatt.")
+        self.stats = stats  # für den Lernstand (Blatt „Ports“)
 
         self.topic_switch = Segmented([(t.key, t.short, t.icon) for t in registry.all()])
         self.topic_switch.changed.connect(self.set_topic)
@@ -539,7 +654,9 @@ class CheatSheetPage(BasePage):
         self.subnetting = SubnettingSheet(self)
         self.numbers = NumberSystemsSheet(self)
         self.ipv6 = IPv6Sheet(self)
-        for key, sheet in (("subnetting", self.subnetting), ("zahlensysteme", self.numbers), ("ipv6", self.ipv6)):
+        self.ports = PortsSheet(self)
+        for key, sheet in (("subnetting", self.subnetting), ("zahlensysteme", self.numbers), ("ipv6", self.ipv6),
+                           ("ports", self.ports)):
             self.sheets[key] = sheet
             self.stack.addWidget(sheet)
         self.add(self.stack)
@@ -553,6 +670,8 @@ class CheatSheetPage(BasePage):
         self.current_badge.setVisible(sheet is self.subnetting)
         if remember and key != config.topic and key in self.sheets:
             config.topic = key
+        if sheet is self.ports:
+            self.ports.refresh_progress(self.stats)
         self.scroll.verticalScrollBar().setValue(0)
 
     def set_current_prefix(self, prefix: int) -> None:

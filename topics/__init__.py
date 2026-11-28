@@ -10,8 +10,9 @@ from topics.base import Field, Solution, Task, Topic  # noqa: F401  (Re-Export)
 from topics.subnetting import SubnettingTopic
 from topics.zahlensysteme import ZahlensystemeTopic
 from topics.ipv6 import IPv6Topic
+from topics.ports import PortsTopic
 
-TOPICS: dict[str, Topic] = {t.key: t for t in (SubnettingTopic(), ZahlensystemeTopic(), IPv6Topic())}
+TOPICS: dict[str, Topic] = {t.key: t for t in (SubnettingTopic(), ZahlensystemeTopic(), IPv6Topic(), PortsTopic())}
 DEFAULT_TOPIC = "subnetting"
 MAX_REPEAT_TRIES = 30  # so oft wird neu erzeugt, damit nicht zweimal dieselbe Aufgabe kommt
 
@@ -116,6 +117,19 @@ class _Registry:
     def generate_kind(self, topic_key: str, kind: str, difficulty: str, variant: str = "") -> Task:
         topic = self.get(topic_key)
         task = self._make(topic, kind, difficulty, variant if variant in topic.kind_variants(kind) else "")
+        self._remember(task)
+        return task
+
+    def generate_item(self, topic_key: str, kind: str, item: str, difficulty: str) -> Task | None:
+        """Dieselbe Art Aufgabe noch einmal zu einem Lernstand-Eintrag (``None``, wenn das Thema das
+        nicht kann). Die Unterkategorie bleibt die des Eintrags; ein Badge wird nicht gesetzt."""
+        topic = TOPICS.get(topic_key)
+        if topic is None or kind not in topic.kinds or not item:
+            return None
+        task = topic.make_item(kind, item, difficulty, self.rng)
+        if task is None:
+            return None
+        task = self._finish(topic, task)
         self._remember(task)
         return task
 

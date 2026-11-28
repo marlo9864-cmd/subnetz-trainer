@@ -10,11 +10,14 @@ Alle Ein- und Ausgaben sind JSON-Text, damit nichts an Qt oder Python-Objekten h
                                           neue Aufgabe (kinds = JSON-Liste oder "", variants = JSON-Objekt
                                           {typ: [unterkategorie, …]} oder "" – fehlt ein Typ: alle)
     generate_kind_json(topic, kind, diff, variant)  Aufgabe eines bestimmten Typs (variant optional)
+    generate_item_json(topic, kind, item, diff)     dieselbe Art Aufgabe zu einem Lernstand-Eintrag
+                                          (Wiederholung falscher Einträge) oder null
     check_json(task, answers)             Antworten prüfen -> {"ok": bool, "fields": {key: bool}}
     solve_json(task)                      Lösung + fünf Schritte (mit Bit-Zeilen)
     verify_json(task)                     unabhängige Kontrolle der Aufgabe (Standardbibliothek)
     cheatsheet_prefix_json(task)          Präfix, den der Subnetting-Spickzettel hervorhebt (-1 = keiner)
-    cheatsheet_json()                     Zahlen für die Spickzettel (CIDR-Tabelle, Hex-Tabelle, Oktett-Werte)
+    cheatsheet_json()                     Zahlen für die Spickzettel (CIDR-Tabelle, Hex-Tabelle, Oktett-Werte,
+                                          Port-Tabelle)
     kind_title_json(kind) / kind_short_json(kind)
 
 Aufgaben werden mit ``dataclasses.asdict`` serialisiert und mit :func:`task_from_dict` wieder zu
@@ -138,6 +141,9 @@ def topics_json() -> str:
             "default_kinds": {d: t.default_kinds(d) for d in DIFFICULTIES},
             "difficulty_help": t.difficulty_help,
             "prefix_answer_kinds": sorted(t.prefix_answer_kinds),
+            # Lernstand (optional): Gruppen mit ihren Einträgen in Lernreihenfolge
+            "item_groups": [{"key": g, "title": t.item_group_titles.get(g, g), "items": list(items)}
+                            for g, items in t.item_groups.items()],
         })
     return to_json({"default_topic": DEFAULT_TOPIC, "topics": result})
 
@@ -174,6 +180,10 @@ def generate_kind_json(topic: str, kind: str, difficulty: str, variant: str = ""
     return to_json(registry.generate_kind(topic, kind, difficulty, variant))
 
 
+def generate_item_json(topic: str, kind: str, item: str, difficulty: str) -> str:
+    return to_json(registry.generate_item(topic, kind, item, difficulty))
+
+
 def check_json(task_json: str, answers_json: str) -> str:
     task = task_from_json(task_json)
     answers = json.loads(answers_json or "{}")
@@ -203,6 +213,7 @@ def kind_short_json(kind: str) -> str:
 
 def cheatsheet_json() -> str:
     """Zahlenmaterial der Spickzettel – aus denselben Funktionen wie die Lösungswege."""
+    from topics.ports import cheatsheet_data as ports_cheatsheet
     from topics.zahlensysteme import HEX_DIGITS, to_bin
 
     subnet_rows = []
@@ -227,6 +238,7 @@ def cheatsheet_json() -> str:
         "octet_rows": octet_rows,
         "powers_of_two": [2 ** i for i in range(17)],
         "powers_of_sixteen": [16 ** i for i in range(5)],
+        "ports": ports_cheatsheet(),
     })
 
 

@@ -1,6 +1,7 @@
 """Seite „Üben“: Thema wählen, Aufgabe lösen, Hinweis, Lösungsweg in Schritt-Karten, Verlauf vor/zurück."""
 from __future__ import annotations
 
+import random
 import time
 from dataclasses import dataclass, field
 
@@ -9,7 +10,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from config import config
-from stats import Stats
+from stats import Stats, progress_text, stage_advice
 from topics import Task, registry
 from ui.kind_picker import FocusChip, KindPickerPopup, apply_weaknesses, focus_details, focus_text, selection_summary
 from ui.pages.base import BasePage
@@ -17,6 +18,37 @@ from ui.task_view import TaskView
 from ui.widgets import Badge, Card, Segmented, StepCard, fade_in, label, make_button
 
 HISTORY_LIMIT = 50  # so viele Aufgaben lassen sich zurückblättern
+RETRY_AFTER = (3, 5)  # falsch beantwortete Einträge kommen als 3. bis 5. neue Aufgabe danach noch einmal
+RETRY_GIVEN = ("Noch einmal", "vorhin falsch beantwortet")
+
+
+class RetryQueue:
+    """Merkt sich Einträge (Task.data["item"]), deren erster Prüfversuch falsch war, und meldet sie
+    nach 3–5 neuen Aufgaben wieder fällig (gleicher Typ, gleicher Eintrag). Gleiche Logik wie in
+    web/js/pages/practice.js."""
+
+    def __init__(self, rng: random.Random | None = None) -> None:
+        self.rng = rng or random.Random()
+        self.pending: list[dict] = []
+        self.count = 0  # neu erzeugte Aufgaben dieser Sitzung
+
+    def note_wrong(self, task: Task) -> None:
+        item = (task.data or {}).get("item")
+        if not item or any(p["kind"] == task.kind and p["item"] == item for p in self.pending):
+            return
+        self.pending.append({"topic": task.topic, "kind": task.kind, "item": item, "difficulty": task.difficulty,
+                             "due": self.count + self.rng.randint(*RETRY_AFTER)})
+
+    def next_due(self, topic: str, kinds: list[str]) -> dict | None:
+        """Zählt eine neue Aufgabe und gibt den fälligen Eintrag zurück (oder None). Einträge, die
+        nicht mehr zur Auswahl passen, fallen weg."""
+        self.count += 1
+        self.pending = [p for p in self.pending if p["topic"] == topic and p["kind"] in kinds]
+        for p in self.pending:
+            if p["due"] <= self.count:
+                self.pending.remove(p)
+                return p
+        return None
 
 
 def wrong_feedback(tries: int, is_choice: bool) -> str:
@@ -89,6 +121,22 @@ class PracticePage(BasePage):
         pick_row.addWidget(self.streak_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         self.add_layout(pick_row)
         self._picker: KindPickerPopup | None = None
+
+        # Lernstand je Gruppe (nur bei Themen mit Topic.item_groups), daneben „… sitzt – weiter mit …“
+        self.progress_row = QWidget()
+        progress_lay = QHBoxLayout(self.progress_row)
+        progress_lay.setContentsMargins(0, 0, 0, 0)
+        progress_lay.setSpacing(10)
+        self.progress_lbl = label("", "Muted", wrap=True)
+        self.progress_lbl.setToolTip("Ein Eintrag gilt als sicher, wenn die letzten drei Antworten dazu richtig waren")
+        progress_lay.addWidget(self.progress_lbl, 1)
+        self.btn_advance = make_button("", "chip", "arrow_right")
+        self.btn_advance.setProperty("compact", True)
+        self.btn_advance.clicked.connect(self.advance_stage)
+        progress_lay.addWidget(self.btn_advance, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.add(self.progress_row)
+        self._advice: dict | None = None
+        self.retry = RetryQueue()
 
         # Aufgabenkarte
         self.view = TaskView()
@@ -185,6 +233,36 @@ class PracticePage(BasePage):
             self.focus_chip.setToolTip(focus_details(focus) + "\n\n✕ stellt die vorige Auswahl wieder her")
         self.selection_lbl.setText(selection_summary(topic, config.kinds, config.variants))
         self._update_focus_button()
+        self.refresh_progress()
+
+    def refresh_progress(self) -> None:
+        """Lernstand-Zeile und Knopf „… sitzt – weiter mit …“ (nur für Themen mit Lernstand-Gruppen)."""
+        topic = registry.get(config.topic)
+        progress = self.stats.item_progress(topic.key)
+        self.progress_row.setVisible(bool(progress))
+        if not progress:
+            self._advice = None
+            return
+        self.progress_lbl.setText("Lernstand: " + progress_text(progress))
+        self._advice = stage_advice(topic, progress, config.kinds, config.variants, config.difficulty)
+        self.btn_advance.setVisible(self._advice is not None)
+        if self._advice:
+            self.btn_advance.setText(self._advice["text"])
+
+    def advance_stage(self) -> None:
+        """Nächste Gruppe wählen: Unterkategorien aller Stufen-Typen bzw. Schwierigkeit eine Stufe höher."""
+        advice = self._advice
+        if not advice:
+            return
+        topic = registry.get(config.topic)
+        if config.focus_active(topic.key):
+            config.clear_focus(topic.key, restore=False)
+        if "variants" in advice:
+            config.set_variants(topic.key, advice["variants"])
+        elif advice.get("difficulty"):
+            config.difficulty = advice["difficulty"]
+        self.refresh_selection()
+        self.new_task()
 
     def _update_focus_button(self) -> None:
         task = self.task
@@ -330,7 +408,14 @@ class PracticePage(BasePage):
             self.hist_index += 1
             self._show_entry(self.history[self.hist_index], animate=animate)
             return
-        task = registry.generate(config.topic, config.difficulty, config.kinds, config.variants)
+        task = None
+        due = self.retry.next_due(config.topic, config.kinds)
+        if due:  # falsch beantworteten Eintrag noch einmal stellen
+            task = registry.generate_item(due["topic"], due["kind"], due["item"], config.difficulty)
+            if task is not None:
+                task.given.append(RETRY_GIVEN)
+        if task is None:
+            task = registry.generate(config.topic, config.difficulty, config.kinds, config.variants)
         self.history.append(HistoryEntry(task, started=time.monotonic()))
         if len(self.history) > HISTORY_LIMIT:
             self.history.pop(0)
@@ -363,11 +448,14 @@ class PracticePage(BasePage):
             self._checked = answers
         if not self._recorded:  # Statistik: nur der erste Prüfversuch zählt
             self.stats.record_attempt(self.task.kind, ok, "uebung", self.task.difficulty, time.monotonic() - self._started,
-                                      self.task.variant)
+                                      self.task.variant, self.task.data.get("item", ""))
+            if not ok:
+                self.retry.note_wrong(self.task)
             self._recorded = True
             self._session_total += 1
             self._session_ok += int(ok)
             self.refresh_badges()
+            self.refresh_progress()
         if ok:
             head = "Richtig! " if self._tries <= 1 else f"Richtig ({self._tries}. Versuch)! "
             self.view.show_feedback(head + registry.solve(self.task).summary, True)

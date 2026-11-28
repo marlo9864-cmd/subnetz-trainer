@@ -44,6 +44,7 @@ LOGIC_FILES = [
     "topics/subnetting.py",
     "topics/zahlensysteme.py",
     "topics/ipv6.py",
+    "topics/ports.py",
 ]
 
 PYODIDE_VERSION = "314.0.7"

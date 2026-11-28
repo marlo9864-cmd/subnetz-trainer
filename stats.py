@@ -46,6 +46,9 @@ def _default_path() -> str:
 WEAK_WINDOW = 20
 WEAK_MIN_ATTEMPTS = 5
 WEAK_PRACTICE = 3  # „Schwächen üben“ nimmt die drei schwächsten Einträge
+# Lernstand: Ein Eintrag (Statistikfeld „item“, z. B. ein Port) gilt als sicher, wenn die letzten
+# MASTERY_STREAK Antworten dazu richtig waren
+MASTERY_STREAK = 3
 
 
 def _clean_attempt(raw: object) -> dict | None:
@@ -76,6 +79,9 @@ def _clean_attempt(raw: object) -> dict | None:
     variant = raw.get("variant")  # optional (Unterkategorie) – übernehmen, nicht verwerfen
     if isinstance(variant, str) and variant.strip():
         result["variant"] = variant.strip()[:40]
+    item = raw.get("item")  # optional (Lernstand-Eintrag, z. B. ein Port) – ebenso übernehmen
+    if isinstance(item, str) and item.strip():
+        result["item"] = item.strip()[:40]
     return result
 
 
@@ -159,7 +165,7 @@ class Stats:
 
     # ------------------------------------------------------------ Schreiben
     def record_attempt(self, kind: str, correct: bool, mode: str, difficulty: str, seconds: float = 0.0,
-                       variant: str = "") -> None:
+                       variant: str = "", item: str = "") -> None:
         topic = registry.topic_of_kind(kind)
         entry = {
             "t": datetime.now().isoformat(timespec="seconds"),
@@ -172,6 +178,8 @@ class Stats:
         }
         if variant:  # nur wenn vorhanden – alte Leser und Dateien bleiben gültig
             entry["variant"] = variant
+        if item:
+            entry["item"] = item
         self.attempts.append(entry)
         self.save()
 
@@ -262,6 +270,26 @@ class Stats:
         result.sort(key=lambda e: (e["ok"] / e["total"], -(e["total"] - e["ok"]), _entry_order(e["kind"], e["variant"])))
         return result
 
+    def mastered_items(self, topic: str, streak: int = MASTERY_STREAK) -> set[str]:
+        """Einträge eines Themas, deren letzte `streak` Antworten alle richtig waren."""
+        history: dict[str, list[bool]] = defaultdict(list)
+        for a in self.attempts:
+            if a.get("topic") == topic and a.get("item"):
+                history[a["item"]].append(a["ok"])
+        return {item for item, oks in history.items() if len(oks) >= streak and all(oks[-streak:])}
+
+    def item_progress(self, topic: str, streak: int = MASTERY_STREAK) -> list[dict]:
+        """Lernstand je Gruppe (Topic.item_groups): [{group, title, sure, total}] in Themen-Reihenfolge;
+        leer bei Themen ohne Gruppen."""
+        t = registry.get(topic)
+        groups = getattr(t, "item_groups", None) or {}
+        if not groups or t.key != topic:
+            return []
+        sure = self.mastered_items(topic, streak)
+        titles = getattr(t, "item_group_titles", {}) or {}
+        return [{"group": g, "title": titles.get(g, g), "sure": sum(1 for i in items if i in sure),
+                 "total": len(items)} for g, items in groups.items()]
+
     def per_topic(self) -> dict[str, tuple[int, int]]:
         """topic -> (richtig, gesamt)"""
         counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
@@ -293,3 +321,49 @@ class Stats:
 
     def recent_exams(self, n: int = 10) -> list[dict]:
         return self.exams[-n:]
+
+
+# ----------------------------------------------------------------------------
+# Lernstand: Zeile auf Übungsseite und Spickzettel, Knopf „weiter mit …“ (gleiche Logik in web/js/store.js)
+# ----------------------------------------------------------------------------
+
+def group_short(title: str) -> str:
+    """„Stufe 1 – Top 10“ → „Stufe 1“."""
+    return title.split(" – ")[0]
+
+
+def progress_text(progress: list[dict]) -> str:
+    """z. B. „Stufe 1: 7 von 10 sicher · Stufe 2: 0 von 10 sicher“."""
+    return " · ".join(f"{group_short(g['title'])}: {g['sure']} von {g['total']} sicher" for g in progress)
+
+
+DIFFICULTY_ORDER = ("leicht", "mittel", "schwer")
+
+
+def stage_advice(topic, progress: list[dict], kinds: list[str], variants: dict[str, list[str]],
+                 difficulty: str) -> dict | None:
+    """Ist eine Gruppe komplett sicher und die nächste noch nicht, ein Vorschlag:
+    {"text": "Stufe 1 sitzt – weiter mit Stufe 2", "variants": {...}} (Unterkategorien der nächsten
+    Gruppe für alle Typen, die sie haben) bzw. {"text": …, "difficulty": "mittel"} ohne Unterkategorien.
+    None, wenn nichts zu tun ist oder die Auswahl schon dort steht."""
+    if not progress:
+        return None
+    index = next((i for i, g in enumerate(progress) if g["sure"] < g["total"]), None)
+    if index is None or index == 0:
+        return None
+    done, nxt = progress[index - 1], progress[index]
+    text = f"{group_short(done['title'])} sitzt – weiter mit {group_short(nxt['title'])}"
+    order = [g["group"] for g in progress]
+    group_kinds = [k for k in topic.kinds if nxt["group"] in topic.kind_variants(k)]
+    if group_kinds:
+        # schon dort (oder weiter), wenn jeder gewählte Typ nur Gruppen ab der nächsten übt
+        chosen = [variants.get(k) for k in group_kinds if k in kinds]
+        if chosen and all(c and min(order.index(v) for v in c if v in order) >= index for c in chosen):
+            return None
+        target = dict(variants)
+        target.update({k: [nxt["group"]] for k in group_kinds})
+        return {"text": text, "variants": target}
+    position = DIFFICULTY_ORDER.index(difficulty) if difficulty in DIFFICULTY_ORDER else 0
+    if position + 1 >= len(DIFFICULTY_ORDER):
+        return None
+    return {"text": text, "difficulty": DIFFICULTY_ORDER[position + 1]}

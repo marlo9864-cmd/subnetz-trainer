@@ -68,6 +68,8 @@ export const py = {
     kinds && kinds.length ? JSON.stringify(kinds) : '',
     variants && Object.keys(variants).length ? JSON.stringify(variants) : '')),
   generateKind: async (topic, kind, difficulty, variant = '') => asJson(await call('generate_kind_json', topic, kind, difficulty, variant || '')),
+  // dieselbe Art Aufgabe zu einem Lernstand-Eintrag (Wiederholung falscher Einträge) – null, wenn das nicht geht
+  generateItem: async (topic, kind, item, difficulty) => asJson(await call('generate_item_json', topic, kind, item, difficulty)),
   check: async (task, answers) => asJson(await call('check_json', JSON.stringify(task), JSON.stringify(answers || {}))),
   solve: async (task) => asJson(await call('solve_json', JSON.stringify(task))),
   verify: async (task) => asJson(await call('verify_json', JSON.stringify(task))),

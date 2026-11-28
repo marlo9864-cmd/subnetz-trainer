@@ -14,6 +14,13 @@ der gewählte Schlüssel oder ``""`` (keine Vorgabe: Verteilung wie bei der Schw
 gewählte Unterkategorie hat Vorrang vor dem Zahlenbereich der Schwierigkeit. ``make`` trägt die
 Unterkategorie der erzeugten Aufgabe in ``Task.variant`` ein, auch ohne Vorgabe. Themen ohne
 Unterkategorien brauchen nichts davon; ihr ``make`` bekommt weiter genau drei Argumente.
+
+Lernstand (optional): Themen, deren Aufgaben an festen Einträgen hängen (z. B. einzelne Ports),
+tragen den Eintrag in ``Task.data["item"]`` ein und beschreiben ihre Gruppen in ``item_groups``
+(``{gruppe: [eintrag, …]}``, Reihenfolge = Lernreihenfolge) mit Titeln in ``item_group_titles``.
+Ein Gruppenschlüssel, der zugleich Unterkategorie ist, erlaubt den Knopf „weiter mit der nächsten
+Gruppe“. ``make_item(kind, item, difficulty, rng)`` erzeugt dieselbe Art Aufgabe noch einmal zu
+einem Eintrag (Wiederholung falsch beantworteter Einträge); ``None`` = geht nicht.
 """
 from __future__ import annotations
 
@@ -47,10 +54,16 @@ class Topic:
     difficulty_help: str = ""  # Erklärung der Schwierigkeitsgrade (Einstellungen)
     prefix_answer_kinds: set[str] = set()           # nur Subnetting: Typen, deren Lösung der Präfix ist
     variants: dict[str, dict[str, tuple[str, str]]] = {}  # Typ -> {Unterkategorie: (Titel, Kurzbeschreibung)}
+    item_groups: dict[str, list[str]] = {}          # Lernstand: Gruppe -> Einträge (leer = kein Lernstand)
+    item_group_titles: dict[str, str] = {}          # Gruppe -> Titel
 
     def make(self, kind: str, difficulty: str, rng: random.Random, variant: str = "") -> Task:
         """Neue Aufgabe. ``variant`` kommt nur bei Typen mit Unterkategorien an (siehe oben)."""
         raise NotImplementedError
+
+    def make_item(self, kind: str, item: str, difficulty: str, rng: random.Random) -> Task | None:
+        """Aufgabe dieses Typs zu einem bestimmten Lernstand-Eintrag (optional, siehe oben)."""
+        return None
 
     def solve(self, task: Task) -> Solution:
         raise NotImplementedError

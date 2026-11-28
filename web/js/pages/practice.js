@@ -2,9 +2,32 @@
 import { h, clear, card, badge, button, segmented, stepCard, fadeIn, setState, icon, toast } from '../ui.js';
 import { createTaskView } from '../taskview.js';
 import { openKindSheet, selectionSummary, focusText, focusDetails, applyWeaknesses, WEAK_HINT } from '../kindpicker.js';
-import { cleanVariants, selectionContains } from '../store.js';
+import { cleanVariants, selectionContains, progressText, stageAdvice } from '../store.js';
 
 const HISTORY_LIMIT = 50;
+// falsch beantwortete Einträge kommen als 3. bis 5. neue Aufgabe danach noch einmal (wie ui/pages/practice.py)
+const RETRY_AFTER = [3, 5];
+const RETRY_GIVEN = ['Noch einmal', 'vorhin falsch beantwortet'];
+
+export function createRetryQueue(random = Math.random) {
+  const queue = {
+    pending: [],
+    count: 0, // neu erzeugte Aufgaben dieser Sitzung
+    noteWrong(t) {
+      const item = t.data && t.data.item;
+      if (!item || queue.pending.some((p) => p.kind === t.kind && p.item === item)) return;
+      const [lo, hi] = RETRY_AFTER;
+      queue.pending.push({ topic: t.topic, kind: t.kind, item, difficulty: t.difficulty, due: queue.count + lo + Math.floor(random() * (hi - lo + 1)) });
+    },
+    nextDue(topic, kinds) {
+      queue.count += 1;
+      queue.pending = queue.pending.filter((p) => p.topic === topic && kinds.includes(p.kind));
+      const i = queue.pending.findIndex((p) => p.due <= queue.count);
+      return i < 0 ? null : queue.pending.splice(i, 1)[0];
+    },
+  };
+  return queue;
+}
 
 // Rückmeldung nach einer falschen Antwort (gleicher Text wie ui/pages/practice.py)
 function wrongFeedback(tries, isChoice) {
@@ -53,6 +76,14 @@ export function createPracticePage(ctx) {
   page.append(h('div', { class: 'pick-row' }, selectionText, chip, h('span', { class: 'spacer' }), sessionBadge, streakBadge));
   let sheet = null;
 
+  // Lernstand je Gruppe (nur bei Themen mit item_groups), daneben „… sitzt – weiter mit …“
+  const progressText_ = h('span', { class: 'progress-text', title: 'Ein Eintrag gilt als sicher, wenn die letzten drei Antworten dazu richtig waren' });
+  const btnAdvance = button('weiter', { variant: 'chip', iconName: 'arrow_right', cls: 'small', onClick: () => advanceStage() });
+  const progressRow = h('div', { class: 'progress-row', hidden: true }, progressText_, btnAdvance);
+  page.append(progressRow);
+  let advice = null;
+  const retry = createRetryQueue();
+
   // Aufgabenkarte
   const view = createTaskView({ fieldKinds: meta.fieldKinds, difficulties: meta.difficulties, settings, onSubmit: onSubmit, onHint: () => view.showHint() });
   const btnFocus = button('Nur diesen Typ üben', { variant: 'ghost', iconName: 'target', cls: 'small', onClick: () => focusCurrent(), title: 'Auswahl auf Typ und Unterkategorie dieser Aufgabe setzen – ✕ am Fokus-Chip stellt sie wieder her' });
@@ -100,6 +131,30 @@ export function createPracticePage(ctx) {
     }
     selectionText.textContent = selectionSummary(topic, settings.kinds, settings.variants);
     updateFocusButton();
+    refreshProgress();
+  }
+
+  function refreshProgress() {
+    // Lernstand-Zeile und „… sitzt – weiter mit …“ (nur für Themen mit Lernstand-Gruppen)
+    const topic = settings.topicMeta(settings.topic);
+    const progress = stats.itemProgress(topic.key);
+    progressRow.hidden = !progress.length;
+    advice = progress.length ? stageAdvice(topic, progress, settings.kinds, settings.variants, settings.difficulty) : null;
+    if (!progress.length) return;
+    progressText_.textContent = 'Lernstand: ' + progressText(progress);
+    btnAdvance.hidden = !advice;
+    if (advice) btnAdvance.lastChild.textContent = advice.text;
+  }
+
+  function advanceStage() {
+    // nächste Gruppe wählen: Unterkategorien aller Stufen-Typen bzw. Schwierigkeit eine Stufe höher
+    if (!advice) return;
+    const key = settings.topic;
+    if (settings.focusActive(key)) settings.clearFocus(key, false);
+    if (advice.variants) settings.setVariants(key, advice.variants);
+    else if (advice.difficulty) settings.difficulty = advice.difficulty;
+    refreshSelection();
+    newTask();
   }
 
   function updateFocusButton() {
@@ -242,7 +297,13 @@ export function createPracticePage(ctx) {
     }
     busy = true;
     try {
-      const t = await py.generate(settings.topic, settings.difficulty, settings.kinds, settings.variants);
+      let t = null;
+      const due = retry.nextDue(settings.topic, settings.kinds);
+      if (due) { // falsch beantworteten Eintrag noch einmal stellen
+        t = await py.generateItem(due.topic, due.kind, due.item, settings.difficulty);
+        if (t) t.given.push([...RETRY_GIVEN]);
+      }
+      if (!t) t = await py.generate(settings.topic, settings.difficulty, settings.kinds, settings.variants);
       history.push({ task: t, answers: {}, phase: 'answering', locked: false, recorded: false, solutionShown: false, started: performance.now(), feedback: null, marks: {}, tries: 0, checked: null });
       if (history.length > HISTORY_LIMIT) history.shift();
       histIndex = history.length - 1;
@@ -277,11 +338,13 @@ export function createPracticePage(ctx) {
         checked = answers;
       }
       if (!recorded) { // Statistik: nur der erste Prüfversuch zählt
-        stats.recordAttempt(task.kind, ok, 'uebung', task.difficulty, (performance.now() - started) / 1000, task.variant || '');
+        stats.recordAttempt(task.kind, ok, 'uebung', task.difficulty, (performance.now() - started) / 1000, task.variant || '', (task.data && task.data.item) || '');
+        if (!ok) retry.noteWrong(task);
         recorded = true;
         sessionTotal += 1;
         sessionOk += ok ? 1 : 0;
         refreshBadges();
+        refreshProgress();
       }
       if (ok) {
         const solution = await py.solve(task);

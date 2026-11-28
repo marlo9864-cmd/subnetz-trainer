@@ -1,5 +1,6 @@
 // Spickzettel – je Thema ein eigenes Blatt, oben umschaltbar (Inhalte wie ui/pages/cheatsheet.py).
-import { h, card, cardHead, badge, segmented, stepsList, fmtInt } from '../ui.js';
+import { h, card, cardHead, badge, segmented, stepsList, fmtInt, setState } from '../ui.js';
+import { groupShort } from '../store.js';
 
 function table(columns, rows, { rowClass = null } = {}) {
   const thead = h('thead', null, h('tr', null, ...columns.map((c) => h('th', { text: c }))));
@@ -194,9 +195,65 @@ function ipv6Sheet() {
   return { el };
 }
 
+// ---------------------------------------------------------------- Blatt 4: Ports & Dienste
+// Tabelle aus topics/ports.py (über bridge.cheatsheet_json) – keine zweite Tabelle in JavaScript
+function portsSheet(data, stats) {
+  const progressBadges = {};
+  const stufenCards = data.stufen.map((stufe) => {
+    const b = badge('', 'neutral');
+    b.title = 'Sicher = die letzten drei Antworten zu diesem Eintrag waren richtig';
+    progressBadges[stufe.key] = b;
+    const rows = stufe.rows.map((r) => [
+      { text: String(r.rank), cls: 'num' },
+      { text: r.ports, cls: 'strong' },
+      r.proto,
+      { text: r.service, cls: 'text strong' },
+      { text: r.purpose + (r.note ? ` (${r.note})` : ''), cls: 'text wide' },
+      { text: r.encrypted, cls: 'text' },
+    ]);
+    const head = h('div', { class: 'row' }, cardHead('plug', stufe.title), h('span', { style: { flex: '1' } }), b);
+    head.style.padding = '8px 8px 0';
+    return card('tight', head, table(['#', 'Port', 'Protokoll', 'Dienst', 'Wofür', 'verschlüsselt'], rows));
+  });
+
+  const ranges = h('div', { class: 'kv', style: { gridTemplateColumns: 'auto 1fr' } });
+  for (const r of data.ranges) {
+    ranges.append(h('span', { class: 'mono', style: { fontSize: '13px' }, text: `${r.from}–${r.to}` }), h('span', { class: 'muted', text: r.name.split(' (')[0] }));
+  }
+  const rangesCard = card('', cardHead('target', 'Portbereiche (IANA, RFC 6335)'), ranges,
+    h('p', { class: 'faint', style: { margin: 0 }, text: 'System Ports brauchen unter Unix besondere Rechte; Dynamic/Private Ports vergibt das Betriebssystem für ausgehende Verbindungen.' }));
+  const tlsCard = card('', cardHead('lightbulb', 'Merkhilfe'),
+    h('p', { class: 'muted', style: { margin: 0 }, html: `<b>${data.tls_hint}</b>` }),
+    h('p', { class: 'faint', style: { margin: 0 }, text: 'STARTTLS (bei FTP: AUTH TLS) verschlüsselt eine Klartext-Verbindung nachträglich – SMTP 25, IMAP 143, POP3 110, FTP 21, LDAP 389.' }));
+  const conf = h('div', { class: 'confusions' });
+  for (const [a, b] of data.confusions) {
+    conf.append(h('span', { class: 'mono', text: a }), h('span', { class: 'faint', text: '↔' }), h('span', { class: 'mono', text: b }));
+  }
+  const confCard = card('', cardHead('x', 'Verwechslungsgefahren'), conf);
+
+  // .ports-sheet begrenzt Blatt und Karten auf die Seitenbreite – sonst wachsen sie auf Tabellenbreite,
+  // statt die Tabellen seitlich scrollen zu lassen (iPhone)
+  const el = h('div', { class: 'page ports-sheet', style: { padding: 0 } }, ...stufenCards,
+    h('p', { class: 'faint', style: { margin: 0 }, text: data.special_note }),
+    h('div', { class: 'grid-2' }, rangesCard, tlsCard), confCard);
+
+  function refreshProgress() {
+    const progress = Object.fromEntries(stats.itemProgress('ports').map((g) => [g.group, g]));
+    for (const [key, b] of Object.entries(progressBadges)) {
+      const g = progress[key];
+      b.hidden = !g;
+      if (g) {
+        b.textContent = `${groupShort(g.title)}: ${g.sure} von ${g.total} sicher`;
+        setState(b, g.sure === g.total ? 'ok' : 'neutral');
+      }
+    }
+  }
+  return { el, refreshProgress };
+}
+
 // ---------------------------------------------------------------- Seite
 export function createCheatSheetPage(ctx) {
-  const { meta, settings } = ctx;
+  const { meta, settings, stats } = ctx;
   const page = h('section', { class: 'page', id: 'page-spickzettel' });
   const topicSwitch = segmented(meta.topics.map((t) => ({ key: t.key, label: t.short, icon: t.icon })), settings.topic, (key) => setTopic(key, true));
   const currentBadge = badge('Aktuell: /24');
@@ -208,6 +265,7 @@ export function createCheatSheetPage(ctx) {
     subnetting: subnettingSheet(meta.cheatsheet),
     zahlensysteme: numberSystemsSheet(meta.cheatsheet),
     ipv6: ipv6Sheet(),
+    ports: portsSheet(meta.cheatsheet.ports, stats),
   };
   for (const s of Object.values(sheets)) { s.el.hidden = true; page.append(s.el); }
   let currentKey = 'subnetting';
@@ -218,6 +276,7 @@ export function createCheatSheetPage(ctx) {
     topicSwitch.set(currentKey);
     currentBadge.hidden = currentKey !== 'subnetting';
     if (remember && key !== settings.topic && sheets[key]) settings.topic = key;
+    if (currentKey === 'ports') sheets.ports.refreshProgress();
     window.scrollTo({ top: 0 });
   }
 

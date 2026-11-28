@@ -134,7 +134,7 @@ export function createExamPage(ctx) {
       view.showFeedback('Antwort gespeichert.', null);
       const t = tasks[index];
       items.push({ task: t, answers: given, ok: result.ok, skipped: false, unanswered: false });
-      stats.recordAttempt(t.kind, result.ok, 'pruefung', t.difficulty, 0, t.variant || '');
+      stats.recordAttempt(t.kind, result.ok, 'pruefung', t.difficulty, 0, t.variant || '', (t.data && t.data.item) || '');
       view.setLocked(true);
       btnSubmit.disabled = true;
       btnSkip.disabled = true;
@@ -149,7 +149,7 @@ export function createExamPage(ctx) {
     if (state !== 'running' || busy) return;
     const t = tasks[index];
     items.push({ task: t, answers: view.answers(), ok: false, skipped: true, unanswered: false });
-    stats.recordAttempt(t.kind, false, 'pruefung', t.difficulty, 0, t.variant || '');
+    stats.recordAttempt(t.kind, false, 'pruefung', t.difficulty, 0, t.variant || '', (t.data && t.data.item) || '');
     advance();
   }
 

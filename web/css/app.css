@@ -329,6 +329,11 @@ table.sheet th { font-family: var(--ui); font-size: 12px; font-weight: 600; colo
 table.sheet td { padding: 0 12px; height: 38px; border-bottom: 1px solid var(--border); white-space: nowrap; color: var(--text-muted); }
 table.sheet td.num { text-align: right; }
 table.sheet td.strong { color: var(--text); }
+table.sheet td.text { font-family: var(--ui); white-space: normal; min-width: 7em; height: auto; padding: 8px 12px; line-height: 1.35; }
+table.sheet td.text.wide { min-width: 15em; }
+.ports-sheet, .ports-sheet > * { max-width: 100%; min-width: 0; }
+.confusions { display: grid; grid-template-columns: auto auto 1fr; gap: 6px 12px; align-items: center; font-size: 13px; }
+.confusions .mono { font-size: 13px; }
 table.sheet tbody tr:nth-child(even) { background: var(--card-hover); }
 table.sheet tr.current td { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 table.sheet td.ui { font-family: var(--ui); font-size: 13px; white-space: normal; }
@@ -376,6 +381,9 @@ table.sheet td.ui { font-family: var(--ui); font-size: 13px; white-space: normal
 .pick-row { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
 .pick-row .selection { color: var(--text-muted); font-size: 13px; }
 .pick-row .spacer { flex: 1; }
+.progress-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; color: var(--text-muted); font-size: 13px; }
+.btn.chip { background: var(--accent-soft); color: var(--accent); border-color: transparent; border-radius: 16px; font-weight: 600; }
+.btn.chip:hover { filter: brightness(0.97); }
 .chip { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 12px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; max-width: 100%; }
 .chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip button { width: 24px; height: 24px; flex: 0 0 auto; border: none; border-radius: 12px; padding: 0; background: transparent; color: var(--accent); display: inline-flex; align-items: center; justify-content: center; }

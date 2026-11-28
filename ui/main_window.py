@@ -57,7 +57,7 @@ class MainWindow(QMainWindow):
         # Seiten
         self.practice = PracticePage(self.stats)
         self.exam = ExamPage(self.stats)
-        self.cheatsheet = CheatSheetPage()
+        self.cheatsheet = CheatSheetPage(self.stats)
         self.statistics = StatisticsPage(self.stats)
         self.settings = SettingsPage(self.stats)
         self.pages = [self.practice, self.exam, self.cheatsheet, self.statistics, self.settings]

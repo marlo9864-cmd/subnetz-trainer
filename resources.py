@@ -6,7 +6,7 @@ import sys
 
 APP_NAME = "Subnetz-Trainer"
 APP_ORG = "ITT-NET"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 PORTABLE_MARKER = "portable.txt"   # Datei neben der App -> portabler Modus
 PORTABLE_DIRNAME = "daten"          # Ordner neben der App, in dem dann alles gespeichert wird
