@@ -13,14 +13,18 @@ Was passiert:
      (Version und Prüfsumme sind hier festgelegt). Zur Laufzeit gibt es keine CDN-Abhängigkeit.
   4. Schriften aus assets/fonts werden nach web/fonts kopiert, Icons nach web/icons erzeugt.
   5. web/js/build-info.js (Version, Dateigrößen für den Ladebalken) und web/precache-manifest.js
-     (Dateiliste + Versionsstempel für den Service Worker) werden geschrieben.
+     (Dateiliste, Hash je Datei, Versionsstempel und App-Version für den Service Worker) werden
+     geschrieben; der Versionsstempel landet zusätzlich in web/sw.js (BUILD_STAMP), damit jeder Browser
+     ein Update schon am geänderten sw.js erkennt. Ein Update lädt nur Dateien mit neuem Hash.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import io
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -247,16 +251,65 @@ def precache_files() -> list[str]:
     return files
 
 
+TEXT_EXT = {".html", ".css", ".js", ".mjs", ".json", ".webmanifest", ".svg"}
+
+
+def file_bytes(relative: str) -> bytes:
+    """Inhalt einer Datei aus web/ – Textdateien mit LF-Zeilenenden, damit Hashes nicht davon abhängen,
+    ob die Arbeitskopie CRLF oder LF hat (Windows-PC, GitHub-Runner, frischer Klon)."""
+    with open(os.path.join(WEB, relative), "rb") as fh:
+        data = fh.read()
+    if os.path.splitext(relative)[1].lower() in TEXT_EXT:
+        data = data.replace(b"\r\n", b"\n")
+    return data
+
+
+def file_hash(relative: str) -> str:
+    return hashlib.sha256(file_bytes(relative)).hexdigest()[:16]
+
+
 def content_hash(files: list[str]) -> str:
     h = hashlib.sha256()
+    # build-info.js steckt selbst nicht im Hash (enthält ihn ja) – deshalb zählen App- und Pyodide-Version hier
+    # direkt mit: Eine neue Versionsnummer allein ergibt so schon einen neuen Stempel, ein neues sw.js und
+    # einen eigenen Cache (sonst schriebe das Update in den Cache der laufenden Version)
+    h.update(f"app={APP_VERSION}|pyodide={PYODIDE_VERSION}|".encode("utf-8"))
     for relative in files:
         if relative in ("js/build-info.js",):
             continue
         h.update(relative.encode("utf-8"))
-        with open(os.path.join(WEB, relative), "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 16), b""):
-                h.update(chunk)
+        h.update(file_bytes(relative))
     return h.hexdigest()[:12]
+
+
+def manifest_text(version: str, files: list[str], hashes: dict[str, str]) -> str:
+    """precache-manifest.js: JSON-taugliches Objekt (lässt sich auch in Python mit json lesen)."""
+    data = {
+        "version": version,
+        "appVersion": APP_VERSION,
+        "pyodide": PYODIDE_VERSION,
+        "files": ["./"] + [f"./{f}" for f in files],
+        "hashes": {"./": hashes["index.html"], **{f"./{f}": hashes[f] for f in files}},
+    }
+    return ("// Automatisch erzeugt von tools/build_web.py – nicht bearbeiten.\n"
+            "// hashes: Inhalts-Hash je Datei – ein Update lädt nur Dateien neu, deren Hash sich geändert hat.\n"
+            f"self.__PRECACHE = {json.dumps(data, indent=1, ensure_ascii=False)};\n")
+
+
+SW_STAMP = re.compile(r"^const BUILD_STAMP = '[^']*';", re.MULTILINE)
+
+
+def stamp_service_worker(version: str) -> None:
+    """Versionsstempel in web/sw.js eintragen: geänderte sw.js = Update für jeden Browser."""
+    path = os.path.join(WEB, "sw.js")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    if not SW_STAMP.search(text):
+        raise SystemExit("web/sw.js: Zeile „const BUILD_STAMP = '…';“ fehlt")
+    new = SW_STAMP.sub(f"const BUILD_STAMP = '{version}';", text, count=1)
+    if new != text:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(new)
 
 
 def write_manifests() -> str:
@@ -275,15 +328,10 @@ def write_manifests() -> str:
     with open(os.path.join(WEB, "js", "build-info.js"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(build_info)
     files = precache_files()  # build-info.js ist jetzt aktuell
-    manifest = (
-        "// Automatisch erzeugt von tools/build_web.py – nicht bearbeiten.\n"
-        "self.__PRECACHE = {\n"
-        f'  version: "{version}",\n'
-        '  files: [\n    "./",\n' + "".join(f'    "./{f}",\n' for f in files) + "  ],\n"
-        "};\n"
-    )
+    hashes = {f: file_hash(f) for f in files}
     with open(os.path.join(WEB, "precache-manifest.js"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(manifest)
+        fh.write(manifest_text(version, files, hashes))
+    stamp_service_worker(version)
     total = sum(os.path.getsize(os.path.join(WEB, f)) for f in files)
     print(f"Version {version}: {len(files)} Dateien im Precache ({total / 1024 / 1024:.1f} MB)")
     return version

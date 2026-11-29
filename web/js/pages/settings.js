@@ -4,6 +4,7 @@ import { storageInfo } from '../store.js';
 import { runtime } from '../bridge.js';
 import { BUILD } from '../build-info.js';
 import { createKindPicker } from '../kindpicker.js';
+import { onUpdateState, checkForUpdate, applyUpdate } from '../update.js';
 
 function settingRow(text, control, hint = '') {
   return h('div', { class: 'setting' },
@@ -163,9 +164,34 @@ export function createSettingsPage(ctx) {
   }
   page.append(card('', cardHead('keyboard', 'Tastaturbedienung'), keys));
 
-  // ---- Über
+  // ---- Version und Updates
   const about = h('p', { class: 'faint', style: { margin: 0 } });
-  page.append(card('', cardHead('info', 'Über'), about));
+  const updateStatus = h('span', { class: 'grow muted' });
+  const btnCheckUpdate = button('Nach Updates suchen', { iconName: 'refresh', onClick: () => checkForUpdate({ manual: true }) });
+  const btnApplyUpdate = button('Jetzt aktualisieren', { variant: 'primary', iconName: 'download', onClick: applyUpdate });
+  page.append(card('', cardHead('info', 'Version und Updates'),
+    h('div', { class: 'update-row' }, updateStatus, btnCheckUpdate, btnApplyUpdate), about));
+  const STATUS_TEXT = {
+    off: 'Updates kommen hier direkt über den Browser (Offline-Modus ist aus).',
+    idle: 'Aktuell.',
+    checking: 'Suche nach Updates …',
+    downloading: 'Update wird geladen …',
+    offline: 'Keine Verbindung – Suche nach Updates nicht möglich.',
+    error: 'Suche nach Updates fehlgeschlagen – später noch einmal versuchen.',
+  };
+  onUpdateState((s) => {
+    const time = s.lastCheck ? new Date(s.lastCheck).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+    let text = STATUS_TEXT[s.status] || '';
+    if (s.status === 'ready') {
+      text = s.newVersion && s.newVersion !== BUILD.appVersion ? `Version ${s.newVersion} ist bereit.` : 'Ein Update ist bereit.';
+    } else if (s.status === 'idle' && time) {
+      text = `Aktuell (zuletzt geprüft ${time} Uhr).`;
+    }
+    updateStatus.textContent = `Installiert: Version ${BUILD.appVersion}. ${text}`;
+    btnCheckUpdate.hidden = !s.supported || s.status === 'ready';
+    btnCheckUpdate.disabled = s.status === 'checking' || s.status === 'downloading';
+    btnApplyUpdate.hidden = s.status !== 'ready';
+  });
 
   function refreshAbout() {
     about.textContent = `Subnetz-Trainer ${BUILD.appVersion} · Web-Build ${BUILD.version} · Python ${runtime.python || '?'} in Pyodide ${runtime.pyodide || BUILD.pyodide} (läuft komplett im Browser, keine Daten verlassen das Gerät).`;

@@ -88,3 +88,15 @@ Alle Werte sind verbindlich und werden in `theme.py` (Farb-Token) und `styles/th
 - „Nur diesen Typ üben“: kompakter Ghost-Button (Höhe 30–32 px, 13 px, Icon `target`) oben rechts in
   der Aufgabenkarte; verschwindet, wenn die Auswahl schon genau auf Typ + Unterkategorie steht
 - Typ-Badge der Aufgabe: „Typ · Unterkategorie“, aber nur wenn die Unterkategorie ausdrücklich gewählt ist
+
+## Update-Hinweis (Web-App)
+
+- Banner oben, mittig über allem außer dem Ladebildschirm: Karte (`card`, Rahmen 1 px `accent`, Radius 14 px,
+  Schatten), max. 560 px breit, Abstand oben 12 px + Safe Area; erscheint mit 220 ms Einblenden von oben
+- Inhalt: Icon `download` in `accent`, Titel „Neue Version x.y ist bereit“ (600), darunter 12 px `text_muted`
+  „Installiert ist …“, rechts „Später“ (Ghost) und „Jetzt aktualisieren“ (Primary, Icon `refresh`);
+  auf dem iPhone stehen die beiden Buttons in einer eigenen Zeile über die volle Breite
+- Das Banner bleibt stehen, bis man tippt („Später“ blendet es bis zum nächsten Start aus); nach dem Update
+  meldet ein Toast „Aktualisiert auf Version x.y“
+- Einstellungen → „Version und Updates“: Status in einer Zeile („Installiert: Version x.y. Aktuell …“), daneben
+  „Nach Updates suchen“ bzw. „Jetzt aktualisieren“ (Primary), darunter der Build-Text

@@ -41,8 +41,8 @@ starten. Fertige Pakete erzeugt `python tools/make_release.py` (oder `build_exe.
 
 | Paket | Inhalt | Für wen |
 |-------|--------|---------|
-| `SubnetzTrainer-1.2.0-Windows.zip` | .exe, ANLEITUNG.txt, Schriftlizenzen | Lernende, jeder Windows-PC (10/11, 64 Bit) |
-| `SubnetzTrainer-1.2.0-Quellcode.zip` | kompletter Quellcode, Start-Skripte, Tests | Weiterentwicklung auf einem anderen PC |
+| `SubnetzTrainer-1.2.1-Windows.zip` | .exe, ANLEITUNG.txt, Schriftlizenzen | Lernende, jeder Windows-PC (10/11, 64 Bit) |
+| `SubnetzTrainer-1.2.1-Quellcode.zip` | kompletter Quellcode, Start-Skripte, Tests | Weiterentwicklung auf einem anderen PC |
 
 Beim ersten Start meldet Windows SmartScreen eventuell „Der Computer wurde geschützt“ (unsignierte .exe):
 „Weitere Informationen → Trotzdem ausführen“.
@@ -83,9 +83,14 @@ Repository https://github.com/marlo9864-cmd/subnetz-trainer).
 
 Auf Android/Desktop-Browsern: Menü → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.
 
-**Updates:** Beim Start prüft die App im Hintergrund, ob eine neue Version veröffentlicht wurde, lädt sie
-komplett herunter und aktiviert sie beim **nächsten Start** (Hinweis „Update geladen“ mit „Jetzt neu laden“).
-Der Versionsstempel steht unter *Einstellungen → Über* („Web-Build …“).
+**Updates:** Die App sucht beim Start, jedes Mal wenn sie wieder in den Vordergrund kommt, und alle
+30 Minuten nach einer neuen Version. Gefunden wird sie im Hintergrund geladen – nur die geänderten Dateien
+(meist wenige hundert KB; die Python-Laufzeit bleibt liegen). Danach erscheint oben das Banner
+**„Neue Version … ist bereit – Jetzt aktualisieren“**; ohne Tippen gilt die neue Version beim nächsten Start.
+Unter *Einstellungen → Version und Updates* stehen die installierte Version, der Stand und
+**„Nach Updates suchen“**. Technik: `web/js/update.js` (Suche, Banner), `web/sw.js` (lädt nur Dateien mit
+neuem Hash aus `precache-manifest.js`, wartet auf „Jetzt aktualisieren“); `tools/build_web.py` schreibt die
+Hashes und stempelt `sw.js`, damit jeder Browser ein Update sicher erkennt.
 
 **Daten:** Einstellungen und Statistik liegen im Browser-Speicher (localStorage) des Geräts – nicht in der
 iCloud, nicht auf einem Server. Unter *Einstellungen → Daten* lässt sich die Statistik als JSON-Datei
@@ -111,12 +116,13 @@ nächsten Neuladen weg). `python tests/test_bridge.py` prüft die Brücke `web/p
 
 **Aufbau von `web/`:** `index.html`, `css/app.css` (Design-Token aus DESIGN.md), `js/` (ES-Module ohne
 Build-Toolchain: `app.js` Einstieg, `worker.js` Pyodide-Worker, `bridge.js` Aufrufe, `taskview.js`
-Aufgabenkarte, `kindpicker.js` Aufgabenauswahl mit Unterkategorien und Bottom-Sheet, `pages/` fünf Seiten, `charts.js` SVG-Diagramme, `store.js` Speicher), `py/` (kopierte
+Aufgabenkarte, `kindpicker.js` Aufgabenauswahl mit Unterkategorien und Bottom-Sheet, `update.js` Updates und
+Hinweis-Banner, `pages/` fünf Seiten, `charts.js` SVG-Diagramme, `store.js` Speicher), `py/` (kopierte
 Logik + `bridge.py` + `logic.zip`), `vendor/pyodide/` (Pyodide-Laufzeit, lokal – keine CDN-Abhängigkeit),
 `fonts/`, `icons/`, `manifest.webmanifest`, `sw.js` + `precache-manifest.js` (Offline-Cache).
 
 **GitHub einrichten (einmalig):** Repository anlegen, Remote setzen, pushen. Dann unter *Settings → Pages*
-als Source **„GitHub Actions“** wählen. Ein Tag `v1.2.0` (`git tag v1.2.0 && git push origin v1.2.0`) baut
+als Source **„GitHub Actions“** wählen. Ein Tag `v1.2.1` (`git tag v1.2.1 && git push origin v1.2.1`) baut
 über `.github/workflows/release.yml` die Windows-.exe auf einem GitHub-Runner und hängt die ZIP-Pakete an
 ein Release – die Windows-Version lässt sich so ohne den eigenen PC verteilen.
 
@@ -188,7 +194,8 @@ tools/                  make_icon.py, screenshots.py (Offscreen-Screenshots), du
 setup.bat / start.bat / build_exe.bat   Einrichten, Starten und Bauen auf einem PC mit Python
 deploy_web.bat          Web-App bauen, committen, pushen (GitHub Pages)
 tests/                  test_solver.py, test_zahlensysteme.py, test_ipv6.py, test_topics_api.py, test_ui.py, test_portable.py, test_bridge.py,
-                        test_variants.py, test_unterkategorien.py, test_neue_typen.py, test_schwaechen.py, test_oktal.py, test_ports.py
+                        test_variants.py, test_unterkategorien.py, test_neue_typen.py, test_schwaechen.py, test_oktal.py, test_ports.py,
+                        test_web_build.py
 SubnetzTrainer.spec     PyInstaller-Spezifikation
 web/                    Web-App (PWA) – siehe Abschnitt „Web-App / iPhone“; web/py/bridge.py ist die Brücke zur Logik
 .github/workflows/      pages.yml (Web-App veröffentlichen), release.yml (Windows-.exe bei Tag v*)

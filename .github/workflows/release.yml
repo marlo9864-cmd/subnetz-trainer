@@ -1,6 +1,6 @@
-# Baut bei einem Tag v* (z. B. v1.2.0) die Windows-.exe und hängt die ZIP-Pakete an ein GitHub Release.
-#   git tag v1.2.0
-#   git push origin v1.2.0
+# Baut bei einem Tag v* (z. B. v1.2.1) die Windows-.exe und hängt die ZIP-Pakete an ein GitHub Release.
+#   git tag v1.2.1
+#   git push origin v1.2.1
 name: Windows-Release
 
 on:

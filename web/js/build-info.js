@@ -1,7 +1,7 @@
 // Automatisch erzeugt von tools/build_web.py – nicht bearbeiten.
 export const BUILD = {
-  version: "334a64de1a0a",
-  appVersion: "1.2.0",
+  version: "df74da82ca59",
+  appVersion: "1.2.1",
   pyodide: "314.0.7",
   sizes: {
     "py/logic.zip": 70247,

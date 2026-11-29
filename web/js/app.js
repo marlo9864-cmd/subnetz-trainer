@@ -1,5 +1,5 @@
 // Einstieg der Web-App: Ladebildschirm, Python-Worker starten, Seiten aufbauen, Navigation, Theme,
-// Service Worker (Offline), Tastaturkürzel.
+// Service Worker (Offline) und Updates (update.js), Tastaturkürzel.
 import { BUILD } from './build-info.js';
 import { startPython, onProgress, py } from './bridge.js';
 import { settings, stats } from './store.js';
@@ -9,6 +9,7 @@ import { createExamPage } from './pages/exam.js';
 import { createCheatSheetPage } from './pages/cheatsheet.js';
 import { createStatisticsPage } from './pages/statistics.js';
 import { createSettingsPage, isIos, isStandalone } from './pages/settings.js';
+import { setupUpdates, announceUpdate } from './update.js';
 
 const NAV = [
   ['ueben', 'Üben', 'uebung'],
@@ -36,33 +37,10 @@ function applyTheme(dark) {
   if (meta) meta.setAttribute('content', dark ? '#15171C' : '#F3F4F7');
 }
 
-function registerServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
-  if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
-  if (location.search.includes('nosw')) {
-    // Entwicklung: ohne Offline-Cache testen. Ein früher registrierter Service Worker würde sonst
-    // weiter alte Dateien liefern – abmelden und seine Caches löschen (wirkt ab dem nächsten Laden).
-    navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister()));
-    if (window.caches) caches.keys().then((keys) => keys.filter((k) => k.startsWith('subnetz-trainer')).forEach((k) => caches.delete(k)));
-    return;
-  }
-  navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), { updateViaCache: 'none' }).then((reg) => {
-    reg.addEventListener('updatefound', () => {
-      const sw = reg.installing;
-      if (!sw) return;
-      sw.addEventListener('statechange', () => {
-        if (sw.state === 'installed' && navigator.serviceWorker.controller) {
-          toast('Update geladen – beim nächsten Start aktiv.', { actionText: 'Jetzt neu laden', action: () => location.reload(), duration: 12000 });
-        }
-      });
-    });
-  }).catch((err) => console.warn('Service Worker nicht registriert', err));
-}
-
 async function main() {
   document.documentElement.dataset.theme = settings.dark ? 'dark' : 'light';
   document.documentElement.classList.toggle('no-anim', !settings.animations);
-  registerServiceWorker();
+  setupUpdates(); // Offline-Cache, Suche nach Updates, Hinweis-Banner
 
   onProgress((msg) => {
     loaderBar.style.width = `${Math.round((msg.fraction || 0) * 100)}%`;
@@ -151,6 +129,7 @@ async function main() {
   await navigate((location.hash || '#ueben').replace('#', ''));
   document.getElementById('loader').classList.add('done');
   setTimeout(() => { document.getElementById('loader').hidden = true; }, 400);
+  announceUpdate(); // „Aktualisiert auf Version …“ nach einem Update
 
   // Hinweis zum Installieren (nur im Safari-Browser des iPhones, einmalig)
   try {
