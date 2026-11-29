@@ -1,6 +1,6 @@
 // Automatisch erzeugt von tools/build_web.py – nicht bearbeiten.
 export const BUILD = {
-  version: "d97e9aae34e3",
+  version: "334a64de1a0a",
   appVersion: "1.2.0",
   pyodide: "314.0.7",
   sizes: {
