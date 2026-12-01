@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 
@@ -416,6 +417,21 @@ def test_practice_repeats_wrong_items_and_shows_progress():
     cfg.topic = "subnetting"
     cfg.difficulty = "mittel"
     win.close()
+
+
+def test_tls_scenarios_name_the_variant():
+    """Nennt ein Praxisfall das Klartext-Protokoll („POP3“), muss auch die TLS-Variante dastehen („POP3S“) –
+    sonst wäre der Klartext-Port mit STARTTLS (110) genauso eine richtige Antwort."""
+    by_service = {e.service: e for e in PORTS}
+    checked = []
+    for entry in PORTS:
+        plain = by_service.get(entry.service[:-1]) if entry.encrypted and entry.service.endswith("S") else None
+        if plain is None:
+            continue
+        checked.append(entry.key)
+        if re.search(rf"\b{re.escape(plain.service)}\b", entry.scenario):
+            assert entry.service in entry.scenario, f"{entry.key}: Praxisfall nennt {plain.service}, aber nicht {entry.service}"
+    assert {"imaps", "pop3s", "ldaps"} <= set(checked)
 
 
 if __name__ == "__main__":

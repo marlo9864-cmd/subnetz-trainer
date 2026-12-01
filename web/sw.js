@@ -10,7 +10,7 @@ importScripts('./precache-manifest.js');
 
 // Setzt tools/build_web.py bei jedem Build: geänderte sw.js = Update, auch in Browsern, die per
 // importScripts geladene Dateien beim Update-Check nicht vergleichen.
-const BUILD_STAMP = 'df74da82ca59';
+const BUILD_STAMP = '51166dc9a8be';
 
 const PREFIX = 'subnetz-trainer-';
 const { version, appVersion, pyodide, files, hashes = {} } = self.__PRECACHE;

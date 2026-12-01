@@ -1,7 +1,7 @@
 // Automatisch erzeugt von tools/build_web.py – nicht bearbeiten.
 // hashes: Inhalts-Hash je Datei – ein Update lädt nur Dateien neu, deren Hash sich geändert hat.
 self.__PRECACHE = {
- "version": "df74da82ca59",
+ "version": "51166dc9a8be",
  "appVersion": "1.2.1",
  "pyodide": "314.0.7",
  "files": [
@@ -63,7 +63,7 @@ self.__PRECACHE = {
   "./icons/maskable-512.png": "b7744ee4beb9b5b1",
   "./js/app.js": "7669debdc64f5677",
   "./js/bridge.js": "77d61a5681ecc007",
-  "./js/build-info.js": "8886bfc24aa2c7cd",
+  "./js/build-info.js": "2d68a2aa8ccf85c8",
   "./js/charts.js": "69f19668b75dcb63",
   "./js/icons.js": "62f92912c21c1429",
   "./js/kindpicker.js": "c7c85d4e38046d65",
@@ -77,7 +77,7 @@ self.__PRECACHE = {
   "./js/pages/practice.js": "ce9e5e048c8f7463",
   "./js/pages/settings.js": "3c6e613f96a2335e",
   "./js/pages/statistics.js": "fc82844304423be2",
-  "./py/logic.zip": "5b0240e8eb5bc6a9",
+  "./py/logic.zip": "2cf995cc0628bb98",
   "./vendor/pyodide/pyodide-lock.json": "5dc2fc119108bc14",
   "./vendor/pyodide/pyodide.asm.mjs": "f7cdc8ece80678ce",
   "./vendor/pyodide/pyodide.asm.wasm": "cc36e3cab04fdfc9",
